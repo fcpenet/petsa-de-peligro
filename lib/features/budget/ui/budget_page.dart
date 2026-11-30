@@ -11,6 +11,7 @@ import '../../../core/ui/adaptive.dart';
 import '../../accounts/ui/account_form.dart';
 import '../../templates/ui/template_widgets.dart';
 import '../data/budget_repository.dart';
+import '../domain/breakdown.dart';
 import '../domain/budget_calculator.dart';
 import '../domain/item_tree.dart';
 import '../domain/status_filter.dart';
@@ -623,13 +624,11 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
       onJump: isNarrow(context) && unfocused
           ? () => _showJumpSheet(jumpEntries)
           : null,
-      leftCents: focusAccount != null
-          ? totals.byAccount[focusAccount.id]?.remainingCents ?? 0
+      breakdown: focusAccount != null
+          ? Breakdown.ofAccount(totals.byAccount[focusAccount.id])
           : focusCollections
-          ? scopeLeaves
-                .where((l) => l.status != ItemStatus.paid)
-                .fold(0, (s, l) => s + l.cents)
-          : totals.remainingCents,
+          ? Breakdown.ofLeaves(scopeLeaves)
+          : Breakdown.ofMonth(totals),
       scope: focusAccount?.name ?? (focusCollections ? 'Collections' : null),
       leaves: scopeLeaves,
       showCharged:
@@ -1065,6 +1064,116 @@ class _SelectionBar extends StatelessWidget {
             icon: const Icon(Icons.delete_outline),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Budget, allotted and paid under "Left to pay", over a thin bar that
+/// splits the budget by status.
+class _BreakdownRow extends StatelessWidget {
+  const _BreakdownRow(this.breakdown);
+
+  final Breakdown breakdown;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final b = breakdown;
+    final parts = [
+      (ItemStatus.paid, b.paidCents),
+      (ItemStatus.allotted, b.allottedCents),
+      (ItemStatus.charged, b.chargedCents),
+      (ItemStatus.planned, b.plannedCents),
+    ].where((p) => p.$2 > 0).toList();
+
+    Widget stat(String key, String label, int cents, [ItemStatus? status]) =>
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (status != null) ...[
+                    Icon(
+                      Icons.circle,
+                      size: 8,
+                      color: statusColor(context, status),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      style: theme.textTheme.labelSmall,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                formatPeso(cents),
+                key: Key('breakdown-$key'),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        );
+
+    return Padding(
+      key: const Key('breakdown'),
+      padding: const EdgeInsets.only(top: 6),
+      child: Tooltip(
+        message:
+            'Budget = paid + left to pay. Allotted is the part of left to '
+            'pay already set aside'
+            '${b.chargedCents > 0 ? '; ${formatPeso(b.chargedCents)} is charged to cards' : ''}'
+            '; ${formatPeso(b.plannedCents)} is still planned.',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (b.budgetCents > 0)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: SizedBox(
+                  height: 6,
+                  child: Row(
+                    children: [
+                      for (final (i, (status, cents)) in parts.indexed) ...[
+                        if (i > 0) const SizedBox(width: 2),
+                        Expanded(
+                          flex: cents,
+                          child: ColoredBox(
+                            color: status == ItemStatus.planned
+                                ? theme.colorScheme.outlineVariant
+                                : statusColor(context, status),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                stat('budget', 'Budget', b.budgetCents),
+                stat(
+                  'allotted',
+                  'Allotted',
+                  b.allottedCents,
+                  ItemStatus.allotted,
+                ),
+                stat('paid', 'Paid', b.paidCents, ItemStatus.paid),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1601,7 +1710,7 @@ class _LeftToPayBar extends StatelessWidget {
     this.onSearchChanged,
     this.onSearching,
     this.onJump,
-    required this.leftCents,
+    required this.breakdown,
     required this.scope,
     required this.leaves,
     required this.showCharged,
@@ -1623,7 +1732,10 @@ class _LeftToPayBar extends StatelessWidget {
   /// Opens the list of cards to jump to; null hides the button.
   final VoidCallback? onJump;
 
-  final int leftCents;
+  /// Budget, allotted, paid and remaining for what's shown.
+  final Breakdown breakdown;
+
+  int get leftCents => breakdown.remainingCents;
 
   /// The account shown, or null for the whole month.
   final String? scope;
@@ -1738,6 +1850,7 @@ class _LeftToPayBar extends StatelessWidget {
                       ),
                   ],
                 ),
+                _BreakdownRow(breakdown),
                 if (showFilter && searching)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
