@@ -33,6 +33,39 @@ void main() {
     await closeApp(tester, db);
   });
 
+  testWidgets('unallotted is what was received less allotted and paid', (
+    tester,
+  ) async {
+    final repo = BudgetRepository(db);
+    await repo.setStatus(ids.items['Pru']!, ItemStatus.allotted);
+    await repo.addTopUp(
+      incomeId: ids.salary,
+      amountCents: php(50000),
+      receivedAt: DateTime(2026, 11, 15),
+    );
+    await pumpApp(tester, db);
+    // 50,000 − 2,000 allotted − 36,549 paid.
+    expect(text(tester, 'stat-Unallotted'), '₱11,451.00');
+    // 13,576.26 still needs money.
+    expect(
+      text(tester, 'stat-Unallotted-note'),
+      '₱2,125.26 short for remaining',
+    );
+
+    await repo.addTopUp(
+      incomeId: ids.salary,
+      amountCents: php(5000),
+      receivedAt: DateTime(2026, 11, 30),
+    );
+    await tester.pumpAndSettle();
+    expect(text(tester, 'stat-Unallotted'), '₱16,451.00');
+    expect(
+      text(tester, 'stat-Unallotted-note'),
+      '₱2,874.74 spare after remaining',
+    );
+    await closeApp(tester, db);
+  });
+
   testWidgets('follows the account shown', (tester) async {
     await BudgetRepository(db)
         .setStatus(ids.items['Pru']!, ItemStatus.allotted);
@@ -43,6 +76,8 @@ void main() {
     expect(text(tester, 'breakdown-allotted'), '₱2,000.00');
     expect(text(tester, 'breakdown-paid'), '₱0.00');
     expect(text(tester, 'stat-Remaining'), '₱7,000.00');
+    // Income isn't tracked per account.
+    expect(find.byKey(const Key('stat-Unallotted')), findsNothing);
     await closeApp(tester, db);
   });
 

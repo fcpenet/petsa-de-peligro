@@ -1069,6 +1069,66 @@ class _SelectionBar extends StatelessWidget {
   }
 }
 
+/// A big number in the pinned bar, with its label and an optional note.
+class _Headline extends StatelessWidget {
+  const _Headline({
+    required this.label,
+    required this.cents,
+    required this.valueKey,
+    required this.tooltip,
+    this.note,
+    this.noteIsWarning = false,
+  });
+
+  final String label;
+  final int cents;
+  final Key valueKey;
+  final String tooltip;
+  final String? note;
+  final bool noteIsWarning;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: theme.textTheme.labelMedium,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              formatPeso(cents),
+              key: valueKey,
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: cents < 0 ? theme.colorScheme.error : null,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          if (note case final note?)
+            Text(
+              note,
+              key: Key('${(valueKey as ValueKey<String>).value}-note'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: noteIsWarning ? theme.colorScheme.error : null,
+              ),
+              maxLines: 2,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Budget, allotted and paid under "Remaining", over a thin bar that
 /// splits the budget by status.
 class _BreakdownRow extends StatelessWidget {
@@ -1807,37 +1867,40 @@ class _LeftToPayBar extends StatelessWidget {
               children: [
                 ?header,
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          scope == null ? 'Remaining' : 'Remaining · $scope',
-                          style: theme.textTheme.labelMedium,
-                        ),
-                        Text(
-                          formatPeso(leftCents),
-                          key: const Key('stat-Remaining'),
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(width: 8),
                     Expanded(
-                      child: filtering && showFilter
-                          ? Text(
-                              '${matching.length} shown · '
-                              '${formatPeso(matching.fold(0, (s, l) => s + l.cents))}',
-                              key: const Key('filter-summary'),
-                              textAlign: TextAlign.end,
-                              style: theme.textTheme.bodySmall,
-                            )
-                          : const SizedBox.shrink(),
+                      child: _Headline(
+                        label: scope == null
+                            ? 'Remaining'
+                            : 'Remaining · $scope',
+                        cents: leftCents,
+                        valueKey: const Key('stat-Remaining'),
+                        tooltip:
+                            'Budget − allotted − paid: expenses with no money '
+                            'set aside yet',
+                      ),
                     ),
+                    if (breakdown.unallottedCents case final free?)
+                      Expanded(
+                        child: _Headline(
+                          label: 'Unallotted',
+                          cents: free,
+                          valueKey: const Key('stat-Unallotted'),
+                          tooltip:
+                              'Received ${formatPeso(breakdown.receivedCents!)} '
+                              '− allotted − paid: money that came in and isn’t '
+                              'set aside or spent',
+                          note: switch (breakdown.spareCents!) {
+                            0 => 'Covers what remains',
+                            > 0 && final spare =>
+                              '${formatPeso(spare)} spare after remaining',
+                            final short =>
+                              '${formatPeso(-short)} short for remaining',
+                          },
+                          noteIsWarning: breakdown.spareCents! < 0,
+                        ),
+                      ),
                     if (showFilter && onSearching != null)
                       IconButton(
                         key: const Key('budget-search-toggle'),
@@ -1856,6 +1919,16 @@ class _LeftToPayBar extends StatelessWidget {
                   ],
                 ),
                 _BreakdownRow(breakdown),
+                if (filtering && showFilter)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '${matching.length} shown · '
+                      '${formatPeso(matching.fold(0, (s, l) => s + l.cents))}',
+                      key: const Key('filter-summary'),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
                 if (showFilter && searching)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),

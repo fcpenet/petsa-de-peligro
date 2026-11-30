@@ -12,6 +12,7 @@ class Breakdown {
     required this.unpaidCents,
     required this.plannedCents,
     required this.chargedCents,
+    this.receivedCents,
   });
 
   factory Breakdown.ofMonth(MonthTotals t) => Breakdown(
@@ -19,6 +20,7 @@ class Breakdown {
     unpaidCents: t.remainingCents,
     plannedCents: t.plannedCents,
     chargedCents: t.chargedCents,
+    receivedCents: t.receivedCents,
   );
 
   factory Breakdown.ofAccount(AccountTotals? t) => Breakdown(
@@ -60,4 +62,17 @@ class Breakdown {
 
   /// No money set aside yet: budget less allotted and paid.
   int get remainingCents => plannedCents + chargedCents;
+
+  /// Income that arrived; only known for the whole month.
+  final int? receivedCents;
+
+  /// Received money not set aside or spent: received less allotted and
+  /// paid. Null when [receivedCents] isn't known.
+  int? get unallottedCents =>
+      receivedCents == null ? null : receivedCents! - allottedCents - paidCents;
+
+  /// What's left of [unallottedCents] once [remainingCents] gets its money;
+  /// negative when the money received so far falls short.
+  int? get spareCents =>
+      unallottedCents == null ? null : unallottedCents! - remainingCents;
 }

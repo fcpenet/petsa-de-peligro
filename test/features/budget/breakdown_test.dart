@@ -34,6 +34,19 @@ void main() {
     expect(b.chargedCents, 400);
   });
 
+  test('unallotted is received less allotted and paid', () {
+    const b = Breakdown(
+      paidCents: 800,
+      unpaidCents: 700,
+      plannedCents: 100,
+      chargedCents: 400,
+      receivedCents: 1200,
+    );
+    expect(b.unallottedCents, 200); // 1200 − 200 allotted − 800 paid
+    expect(b.spareCents, -300); // 500 still needs money
+    expect(Breakdown.ofAccount(null).unallottedCents, isNull);
+  });
+
   test('an account with nothing budgeted is all zeros', () {
     final b = Breakdown.ofAccount(null);
     expect(b.budgetCents, 0);
