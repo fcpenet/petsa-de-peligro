@@ -166,11 +166,14 @@ void budgetRepositoryTests(Future<AppDatabase> Function() openDb) {
       await buy(500);
       var totals = await repo.totalsFor(monthId);
       expect(totals.byParent[milk]!.usedCents, php(750));
-      expect(totals.remainingCents, php(250)); // milk still to buy
+      // Milk still to buy, plus the 4,000 of Groceries no line uses.
+      expect(totals.remainingCents, php(4250));
       expect(totals.byParent[groceries]!.usedCents, php(1000));
 
       await repo.setStatus(milk, ItemStatus.paid);
       totals = await repo.totalsFor(monthId);
+      // Milk was all Groceries had, so Groceries is paid too: done.
+      expect((await repo.item(groceries)).status, ItemStatus.paid);
       expect(totals.remainingCents, 0);
       expect(totals.byParent[groceries]!.usedCents, php(750));
     });
@@ -826,11 +829,11 @@ void budgetRepositoryTests(Future<AppDatabase> Function() openDb) {
       );
 
       // A new unpaid Misc purchase on JCB shows up in JCB's remaining and
-      // moves Misc back to planned.
+      // moves Misc back to planned, so its unused 904.72 counts again.
       await add('sleeve', 296.26, jcb, parent: misc);
       totals = await repo.totalsFor(monthId);
       expect(totals.byAccount[jcb]!.remainingCents, php(296.26));
-      expect(totals.remainingCents, php(47940.26));
+      expect(totals.remainingCents, php(47940.26 + 904.72));
       expect((await repo.item(misc)).status, ItemStatus.planned);
     });
   });
@@ -950,7 +953,8 @@ void budgetRepositoryTests(Future<AppDatabase> Function() openDb) {
         parentId: misc,
       );
       final totals = await repo.totalsFor(monthId);
-      expect(totals.byAccount[cash]!.remainingCents, php(296.26));
+      // Plus the 1,354.74 of Misc's budget no sub-expense uses yet.
+      expect(totals.byAccount[cash]!.remainingCents, php(296.26 + 1354.74));
       expect(totals.byAccount[jcb]!.remainingCents, php(549));
       expect(totals.byAccount.containsKey(null), isFalse);
       expect(totals.byParent[misc]!.usedByAccount, {
@@ -987,15 +991,24 @@ void budgetRepositoryTests(Future<AppDatabase> Function() openDb) {
       expect(totals.byAccount.containsKey(null), isFalse);
     });
 
-    test('an empty collection sets aside its budget', () async {
+    test('an empty collection counts its whole budget until paid', () async {
       final misc = await collection(cents: php(2200));
-      final totals = await repo.totalsFor(monthId);
+      var totals = await repo.totalsFor(monthId);
       expect(totals.allottedCents, php(2200));
-      expect(totals.slackCents, php(2200));
-      // Not a bill to pay from Cash.
-      expect(totals.remainingCents, 0);
-      expect(totals.byAccount[cash], isNull);
+      expect(totals.slackCents, 0);
+      expect(totals.remainingCents, php(2200));
+      expect(totals.byAccount[cash]!.plannedCents, php(2200));
       expect(totals.byParent[misc]!.childCount, 0);
+
+      await repo.setStatus(misc, ItemStatus.allotted);
+      totals = await repo.totalsFor(monthId);
+      expect(totals.plannedCents, 0);
+      expect(totals.remainingCents, php(2200)); // set aside, not paid
+
+      await repo.setStatus(misc, ItemStatus.paid);
+      totals = await repo.totalsFor(monthId);
+      expect(totals.remainingCents, 0);
+      expect(totals.slackCents, php(2200)); // released
     });
   });
 

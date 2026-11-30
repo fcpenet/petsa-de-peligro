@@ -45,7 +45,7 @@ void main() {
     // Still left to pay.
     expect(
       tester.widget<Text>(find.byKey(const Key('stat-Remaining'))).data,
-      '₱15,576.26',
+      '₱16,931.00',
     );
 
     await tester.tap(find.byKey(ValueKey('paid-$electric')));

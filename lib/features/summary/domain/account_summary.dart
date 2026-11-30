@@ -147,7 +147,11 @@ MonthSummary summarizeRange({
     accounts: accounts,
     items: [
       for (final i in items)
-        if (i.isCollection || (i.parentId == null && parents.contains(i.id)))
+        // A collection is kept so its sub-expenses find their account;
+        // out of range, its unused budget doesn't count (as if done).
+        if (i.isCollection)
+          inRange(i) ? i : i.copyWith(status: ItemStatus.paid)
+        else if (i.parentId == null && parents.contains(i.id))
           i
         // A budget line is kept so its purchases find their account; out
         // of range, what it has left doesn't count (as if done).

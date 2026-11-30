@@ -1,7 +1,7 @@
 import '../../../core/db/database.dart';
 
 /// Something that counts toward the month's totals: an expense with nothing
-/// under it, or the unspent rest of an open budget line.
+/// under it, or the unspent rest of an open budget line or collection.
 class Leaf {
   const Leaf({
     required this.item,
@@ -11,7 +11,7 @@ class Leaf {
     this.isRest = false,
   });
 
-  /// The expense, or for a rest, the line it belongs to.
+  /// The expense, or for a rest, the line or collection it belongs to.
   final BudgetItem item;
   final int cents;
   final ItemStatus status;
@@ -19,7 +19,7 @@ class Leaf {
   /// The account it's paid from, inherited from its line or collection.
   final String? accountId;
 
-  /// The unspent part of an open line, not a real expense.
+  /// The unspent part of an open line or collection, not a real expense.
   final bool isRest;
 
   /// Not paid and no money set aside for it yet: planned, or charged to a
@@ -37,6 +37,9 @@ class Leaf {
 ///
 /// A line's status is its own: while it's open (not paid) its unspent rest
 /// counts as still to pay; once paid ("done") only its purchases count.
+/// A collection's budget works the same way: what its sub-expenses don't
+/// use counts in the collection's status until it's paid (marked so, or
+/// once all its sub-expenses are).
 class ItemTree {
   ItemTree(Iterable<BudgetItem> items)
     : byId = {
@@ -113,10 +116,20 @@ class ItemTree {
   int usedCents(String lineId) =>
       childrenOf(lineId).fold(0, (s, c) => s + c.amountCents);
 
-  /// The unspent part of an open line (0 once it's done or overspent).
-  int restCents(BudgetItem line) {
-    if (!isLine(line) || line.status == ItemStatus.paid) return 0;
-    final rest = line.amountCents - usedCents(line.id);
+  /// The unspent part of an open line or collection (0 once it's done or
+  /// fully used). A collection's sub-expenses use what they reserve (see
+  /// [reservedCents]).
+  int restCents(BudgetItem item) {
+    if (item.status == ItemStatus.paid) return 0;
+    final int used;
+    if (isLine(item)) {
+      used = usedCents(item.id);
+    } else if (item.isCollection && item.parentId == null) {
+      used = childrenOf(item.id).fold(0, (s, c) => s + reservedCents(c));
+    } else {
+      return 0;
+    }
+    final rest = item.amountCents - used;
     return rest > 0 ? rest : 0;
   }
 
@@ -130,8 +143,9 @@ class ItemTree {
   }
 
   /// Everything that counts toward totals: expenses with nothing under
-  /// them, plus the rest of each open line. Collections without
-  /// sub-expenses are left out (their budget is reserved, not owed).
+  /// them, plus the rest of each open line and collection (all of an
+  /// empty collection's budget). A collection charged through its
+  /// sub-expenses has its rest planned: nothing was charged for it.
   List<Leaf> leaves() => [
     for (final i in items)
       if (!hasChildren(i.id) && !i.isCollection)
@@ -141,11 +155,13 @@ class ItemTree {
           status: i.status,
           accountId: accountOf(i),
         )
-      else if (isLine(i) && restCents(i) > 0)
+      else if (restCents(i) case final rest when rest > 0)
         Leaf(
           item: i,
-          cents: restCents(i),
-          status: i.status,
+          cents: rest,
+          status: i.status == ItemStatus.charged
+              ? ItemStatus.planned
+              : i.status,
           accountId: accountOf(i),
           isRest: true,
         ),

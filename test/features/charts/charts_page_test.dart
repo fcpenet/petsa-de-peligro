@@ -42,7 +42,7 @@ void main() {
       expect(find.byKey(Key(key)), findsOneWidget, reason: key);
     }
     expect(
-      inCard('chart-status', find.text('70% paid of ₱52,125.26')),
+      inCard('chart-status', find.text('68% paid of ₱53,480.00')),
       findsOneWidget,
     );
     expect(

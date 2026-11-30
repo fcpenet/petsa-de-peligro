@@ -153,12 +153,6 @@ AccountLeft accountLeftFor(List<BudgetItem> items) {
       if (i.parentId == null && i.accountId == null && i.isCollection) i.id,
   };
   var unpaid = 0;
-  for (final id in loose) {
-    // A collection with nothing in it yet is owed in full.
-    if (!tree.hasChildren(id) && tree.byId[id]!.status == ItemStatus.planned) {
-      unpaid += tree.byId[id]!.amountCents;
-    }
-  }
   for (final leaf in tree.leaves()) {
     if (leaf.isUnallotted && loose.contains(tree.rootOf(leaf.item).id)) {
       unpaid += leaf.cents;

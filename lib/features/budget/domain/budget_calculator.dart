@@ -315,7 +315,11 @@ MonthTotals computeMonthTotals({
     final totals = parentTotals(item, tree.reservedCents);
     byParent[item.id] = totals;
     allotted += totals.effectiveAllottedCents;
-    slack += totals.slackCents;
+    // An open collection's unused budget is a leaf (see ItemTree.leaves);
+    // only a done one's is set free.
+    if (!item.isCollection || item.status == ItemStatus.paid) {
+      slack += totals.slackCents;
+    }
   }
 
   final expected = {

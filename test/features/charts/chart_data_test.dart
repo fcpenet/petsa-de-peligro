@@ -24,17 +24,18 @@ void main() {
       final data = chartDataFor(await repo.itemsFor(ids.monthId));
       // Basic, Cats, Rent, dental pliers.
       expect(data.byStatus[ItemStatus.paid], php(36549));
-      // UB Loan, Pru, Electric, QR, sleeve.
-      expect(data.byStatus[ItemStatus.planned], php(15576.26));
-      expect(data.totalCents, php(52125.26));
-      expect(data.byName.any((e) => e.$1 == 'Misc'), isFalse);
+      // UB Loan, Pru, Electric, QR, sleeve, and Misc's unused budget.
+      expect(data.byStatus[ItemStatus.planned], php(15576.26 + 1354.74));
+      expect(data.totalCents, php(53480));
+      expect(data.byName.firstWhere((e) => e.$1 == 'Misc').$2, php(1354.74));
     });
 
     test('a sub-expense counts toward its own account', () async {
       final data = chartDataFor(await repo.itemsFor(ids.monthId));
       final cash = data.byAccount[ids.accounts['Cash']]!;
       expect(cash[ItemStatus.paid], php(8000)); // Basic
-      expect(cash[ItemStatus.planned], php(296.26)); // sleeve
+      // sleeve, and Misc's unused budget.
+      expect(cash[ItemStatus.planned], php(296.26 + 1354.74));
       expect(data.byAccount[ids.accounts['JCB']]![ItemStatus.paid], php(549));
       expect(
         data.byAccount[ids.accounts['UB']]![ItemStatus.planned],
@@ -94,14 +95,15 @@ void main() {
       final data = chartDataFor(await repo.itemsFor(ids.monthId));
       expect(data.byName.firstWhere((e) => e.$1 == 'Milk').$2, php(1000));
       expect(data.byName.any((e) => e.$1 == 'milk 2L'), isFalse);
-      // The ₱450 Milk has left is still planned.
-      expect(data.byStatus[ItemStatus.planned], php(15576.26 + 450));
+      // The ₱450 Milk has left is still planned, and Misc's budget is
+      // now used down to ₱354.74.
+      expect(data.byStatus[ItemStatus.planned], php(15576.26 + 450 + 354.74));
       expect(data.byStatus[ItemStatus.paid], php(36549 + 550));
     });
 
     test('all one kind by default', () async {
       final data = chartDataFor(await repo.itemsFor(ids.monthId));
-      expect(data.byKind, [(ItemKind.expense, php(52125.26))]);
+      expect(data.byKind, [(ItemKind.expense, php(53480))]);
     });
   });
 

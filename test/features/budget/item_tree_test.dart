@@ -95,19 +95,41 @@ void main() {
         ('Milk', true): 500,
         ('Eggs', false): 500,
         ('bread', false): 120,
+        // Groceries' budget its sub-expenses don't use: 5000 − 1620.
+        ('Groceries', true): 3380,
       });
+    });
+
+    test('an open collection leaves what its sub-expenses do not use', () {
+      expect(tree.restCents(at('Groceries')), 5000 - 1000 - 500 - 120);
+      final paid = ItemTree([
+        item('Gifts', 3000, account: 'wallet', collection: true),
+        item('mug', 450, parent: 'Gifts', status: ItemStatus.paid),
+      ]);
+      expect(paid.restCents(paid.byId['Gifts']!), 2550); // still allotted
+      final done = ItemTree([
+        item('Gifts', 3000, collection: true, status: ItemStatus.paid),
+      ]);
+      expect(done.restCents(done.byId['Gifts']!), 0);
+      final empty = ItemTree([
+        item('Gifts', 3000, collection: true, status: ItemStatus.planned),
+      ]);
+      expect(empty.leaves().single.cents, 3000);
+      expect(empty.leaves().single.isRest, isTrue);
     });
   });
 
   group('month totals', () {
     test('the open rest is still to pay, in the line status', () {
       final t = computeMonthTotals(items: groceries(), incomes: const []);
-      // milk 1L (charged) + Milk rest + Eggs.
-      expect(t.remainingCents, 250 + 500 + 500);
+      // milk 1L (charged) + Milk rest + Eggs + Groceries' unused budget.
+      expect(t.remainingCents, 250 + 500 + 500 + 3380);
       expect(t.chargedCents, 250);
-      expect(t.plannedCents, 500); // Eggs; the Milk rest is allotted
+      // Eggs; the Milk and Groceries rests are allotted.
+      expect(t.plannedCents, 500);
       expect(t.paidCents, 250 + 120);
-      expect(t.byAccount['wallet']!.remainingCents, 1000);
+      expect(t.byAccount['wallet']!.remainingCents, 1000 + 3380);
+      expect(t.slackCents, 0);
       expect(t.byAccount['card']!.chargedCents, 250);
     });
 
@@ -131,7 +153,8 @@ void main() {
         items: groceries(milk: ItemStatus.paid),
         incomes: const [],
       );
-      expect(t.remainingCents, 250 + 500);
+      // Milk's rest goes back to Groceries: 5000 − 1120.
+      expect(t.remainingCents, 250 + 500 + 3880);
       expect(t.byParent['Groceries']!.usedCents, 500 + 500 + 120);
     });
 
@@ -141,7 +164,7 @@ void main() {
         incomes: const [],
       );
       expect(t.byParent['Groceries']!.usedCents, 1150 + 500 + 120);
-      expect(t.remainingCents, 900 + 500);
+      expect(t.remainingCents, 900 + 500 + (5000 - 1770));
     });
   });
 
@@ -179,7 +202,7 @@ void main() {
     test('counts include the rest', () {
       expect(StatusFilter.counts(items), {
         ItemStatus.planned: 1, // Eggs
-        ItemStatus.allotted: 1, // Milk rest
+        ItemStatus.allotted: 2, // the Milk and Groceries rests
         ItemStatus.charged: 1,
         ItemStatus.paid: 2,
       });

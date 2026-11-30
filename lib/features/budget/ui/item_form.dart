@@ -571,9 +571,10 @@ class _ItemFormState extends ConsumerState<ItemForm> {
                             ItemStatus.planned => 'Budgeted; the money isn’t in the account yet.',
                             ItemStatus.allotted => 'The money is set aside: planned sub-expenses become allotted, and new ones start allotted.',
                             ItemStatus.charged => 'All its sub-expenses are charged to a card.',
-                            ItemStatus.paid => 'Pays all its sub-expenses.',
-                          }} It follows its sub-expenses: paid when all are paid, '
-                          'planned while any is planned.'
+                            ItemStatus.paid => 'Done: pays all its sub-expenses, and what’s left of the budget is released.',
+                          }} Until it’s paid, the part of the budget its '
+                          'sub-expenses don’t use counts too. It becomes '
+                          'paid once all its sub-expenses are.'
                     : _isLine
                     ? (_effectiveStatus == ItemStatus.paid
                           ? 'Done: only its purchases count; what’s left '

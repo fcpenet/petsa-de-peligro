@@ -29,7 +29,7 @@ void main() {
   testWidgets('allot an account with one tap', (tester) async {
     await pumpApp(tester, db);
     // Unpaid November items are planned: UB Loan 7,000 + Pru 2,000, etc.
-    expect(stat(tester, 'To allot'), '₱15,576.26');
+    expect(stat(tester, 'To allot'), '₱16,931.00');
     expect(
       inSection('UB', find.text('₱9,000.00 still to move into UB')),
       findsOneWidget,
@@ -45,9 +45,9 @@ void main() {
     expect(find.text('Marked 2 expenses in UB as allotted'), findsOneWidget);
     expect(inSection('UB', find.text('Planned')), findsNothing);
     expect(find.byKey(ValueKey('allot-${ids.accounts['UB']}')), findsNothing);
-    expect(stat(tester, 'To allot'), '₱6,576.26');
+    expect(stat(tester, 'To allot'), '₱7,931.00');
     // Set aside now, so no longer remaining.
-    expect(stat(tester, 'Remaining'), '₱6,576.26');
+    expect(stat(tester, 'Remaining'), '₱7,931.00');
     await closeApp(tester, db);
   });
 

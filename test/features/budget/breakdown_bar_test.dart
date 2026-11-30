@@ -26,10 +26,10 @@ void main() {
         .setStatus(ids.items['Pru']!, ItemStatus.allotted);
     await pumpApp(tester, db);
     // Expenses less Misc's unspent ₱1,354.74 budget.
-    expect(text(tester, 'breakdown-budget'), '₱52,125.26');
+    expect(text(tester, 'breakdown-budget'), '₱53,480.00');
     expect(text(tester, 'breakdown-allotted'), '₱2,000.00');
     expect(text(tester, 'breakdown-paid'), '₱36,549.00');
-    expect(text(tester, 'stat-Remaining'), '₱13,576.26');
+    expect(text(tester, 'stat-Remaining'), '₱14,931.00');
     await closeApp(tester, db);
   });
 
@@ -46,10 +46,10 @@ void main() {
     await pumpApp(tester, db);
     // 50,000 − 2,000 allotted − 36,549 paid.
     expect(text(tester, 'stat-Unallotted'), '₱11,451.00');
-    // 13,576.26 still needs money.
+    // 14,931 still needs money (with Misc's unused budget).
     expect(
       text(tester, 'stat-Unallotted-note'),
-      '₱2,125.26 short for remaining',
+      '₱3,480.00 short for remaining',
     );
 
     await repo.addTopUp(
@@ -61,7 +61,7 @@ void main() {
     expect(text(tester, 'stat-Unallotted'), '₱16,451.00');
     expect(
       text(tester, 'stat-Unallotted-note'),
-      '₱2,874.74 spare after remaining',
+      '₱1,520.00 spare after remaining',
     );
     await closeApp(tester, db);
   });

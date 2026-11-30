@@ -84,10 +84,10 @@ void main() {
       expect(f.matches(items[0]), isFalse);
     });
 
-    test('counts expenses, not collections', () {
+    test('counts expenses and unused collection budgets', () {
       expect(StatusFilter.counts(items), {
         ItemStatus.planned: 2, // loan, b
-        ItemStatus.allotted: 0,
+        ItemStatus.allotted: 1, // gifts' budget
         ItemStatus.charged: 0,
         ItemStatus.paid: 2, // rent, a
       });
@@ -110,10 +110,11 @@ void main() {
       tester,
     ) async {
       await pumpApp(tester, db);
-      expect(find.text('Planned 3'), findsOneWidget); // Electric, QR, sleeve
+      // Electric, QR, sleeve, and Misc's unused budget.
+      expect(find.text('Planned 4'), findsOneWidget);
       expect(find.text('Allotted 2'), findsOneWidget);
       expect(find.text('Paid 4'), findsOneWidget);
-      expect(find.text('Remaining 3'), findsOneWidget); // allotted left out
+      expect(find.text('Remaining 4'), findsOneWidget); // allotted left out
       expect(find.byKey(const Key('filter-summary')), findsNothing);
       final left = tester
           .widget<Text>(find.byKey(const Key('stat-Remaining')))

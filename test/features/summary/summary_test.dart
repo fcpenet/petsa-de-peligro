@@ -50,13 +50,14 @@ void main() {
       expect(ub.paidCents, 0);
       expect(ub.leftCents, php(9000));
 
-      // Cash: Basic paid + Misc's sleeve (planned, uses Cash).
+      // Cash: Basic paid + Misc's sleeve (planned, uses Cash) + the
+      // 1,354.74 of Misc's budget not used yet.
       final cash = s.accounts.accounts.first;
-      expect(cash.budgetedCents, php(8296.26));
+      expect(cash.budgetedCents, php(9651));
       expect(cash.paidCents, php(8000));
-      expect(cash.plannedCents, php(296.26));
+      expect(cash.plannedCents, php(1651));
       expect(cash.items.map((i) => i.name), ['Basic', 'sleeve']);
-      expect(cash.progress, closeTo(8000 / 8296.26, 1e-9));
+      expect(cash.progress, closeTo(8000 / 9651, 1e-9));
 
       // JCB only has the paid Misc purchase.
       final jcb = s.cards.accounts.last;
@@ -123,7 +124,7 @@ void main() {
       // Electric (RCBC) is planned, not charged yet.
       expect(figure('figure-Credit cards-To settle'), '₱0.00');
       expect(figure('figure-Credit cards-Not charged yet'), '₱6,000.00');
-      expect(figure('figure-Accounts-Left to pay'), '₱9,576.26');
+      expect(figure('figure-Accounts-Left to pay'), '₱10,931.00');
       expect(find.text('Nothing charged yet'), findsOneWidget); // RCBC
       expect(find.text('All settled'), findsOneWidget); // JCB
       await closeApp(tester, db);

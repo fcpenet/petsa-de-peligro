@@ -67,8 +67,9 @@ void main() {
     tester,
   ) async {
     await pumpApp(tester, db);
-    // ₱15,576.26 unpaid before, plus the ₱750 still to buy.
-    expect(leftToPay(tester), '₱16,326.26');
+    // ₱15,576.26 unpaid before, the ₱750 still to buy, and the ₱354.74
+    // of Misc no line or expense uses.
+    expect(leftToPay(tester), '₱16,681.00');
     final button = find.byKey(ValueKey('paid-$milk'));
     expect(
       tester.widget<StatusButton>(button).tooltip,
@@ -78,7 +79,7 @@ void main() {
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect((await repo.item(milk)).status, ItemStatus.paid);
-    expect(leftToPay(tester), '₱15,576.26');
+    expect(leftToPay(tester), '₱16,681.00');
     expect(
       tester.widget<Text>(find.byKey(ValueKey('line-left-$milk'))).data,
       '₱250.00',

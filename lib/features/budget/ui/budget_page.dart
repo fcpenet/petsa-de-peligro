@@ -1671,7 +1671,15 @@ class _CollectionBlock extends StatelessWidget {
               key: ValueKey('item-${collection.id}'),
               contentPadding: const EdgeInsets.only(left: 0, right: 12),
               selected: controls.selected.contains(collection.id),
-              leading: controls.leading(collection, () => onToggle(collection)),
+              leading: controls.leading(
+                collection,
+                () => onToggle(collection),
+                tooltip: !paid && left > 0 && budget > 0
+                    ? '${formatPeso(left)} of the budget isn’t used yet and '
+                          'counts as ${collection.status == ItemStatus.allotted ? 'allotted' : 'remaining'}. '
+                          'Tap to pay everything in it and mark it done.'
+                    : null,
+              ),
               title: Row(
                 children: [
                   Flexible(

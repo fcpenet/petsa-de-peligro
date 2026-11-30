@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/budget/data/budget_repository.dart';
+import 'package:petsa/features/budget/ui/status_button.dart';
 
 import '../../helpers/app_harness.dart';
 import '../../helpers/november.dart';
@@ -89,6 +90,22 @@ void main() {
     final misc = await repo.item(ids.misc);
     expect(misc.name, 'Misc stuff');
     expect(misc.status, ItemStatus.planned);
+    await closeApp(tester, db);
+  });
+
+  testWidgets('a collection says what of its budget is unused', (tester) async {
+    await pumpApp(tester, db);
+    String tip() => tester
+        .widget<StatusButton>(find.byKey(ValueKey('paid-${ids.misc}')))
+        .tooltip;
+    expect(
+      tip(),
+      '₱1,354.74 of the budget isn’t used yet and counts as remaining. '
+      'Tap to pay everything in it and mark it done.',
+    );
+    await repo.setStatus(ids.misc, ItemStatus.allotted);
+    await tester.pumpAndSettle();
+    expect(tip(), contains('counts as allotted'));
     await closeApp(tester, db);
   });
 }

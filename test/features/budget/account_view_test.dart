@@ -39,11 +39,11 @@ void main() {
         find.descendant(of: ub, matching: find.text('₱9,000.00')),
         findsOneWidget,
       );
-      // Cash: only the unpaid sleeve is left.
+      // Cash: the unpaid sleeve and Misc's unused budget.
       expect(
         find.descendant(
           of: find.byKey(Key('nav-account-${ids.accounts['Cash']}')),
-          matching: find.text('₱296.26'),
+          matching: find.text('₱1,651.00'),
         ),
         findsOneWidget,
       );
@@ -75,7 +75,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(path(router), '/budget/2026-11');
       expect(item('Rent'), findsOneWidget);
-      expect(leftToPay(tester), '₱15,576.26');
+      expect(leftToPay(tester), '₱16,931.00');
       await closeApp(tester, db);
     });
 
@@ -131,7 +131,7 @@ void main() {
       await tester.tap(all);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('account-view')), findsNothing);
-      expect(leftToPay(tester), '₱15,576.26');
+      expect(leftToPay(tester), '₱16,931.00');
       await closeApp(tester, db);
     });
   });
@@ -139,14 +139,15 @@ void main() {
   group('pinned left-to-pay bar', () {
     testWidgets('Unpaid shows only what is not paid yet', (tester) async {
       await pumpApp(tester, db);
-      expect(find.text('Remaining 5'), findsOneWidget);
+      expect(find.text('Remaining 6'), findsOneWidget);
       await tester.tap(find.byKey(const Key('filter-unpaid')));
       await tester.pumpAndSettle();
       expect(item('Rent'), findsNothing);
       expect(item('UB Loan'), findsOneWidget);
       expect(item('sleeve'), findsOneWidget);
 
-      expect(find.text('5 shown · ₱15,576.26'), findsOneWidget);
+      // With the ₱1,354.74 of Misc's budget not used yet.
+      expect(find.text('6 shown · ₱16,931.00'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('filter-all')));
       await tester.pumpAndSettle();
