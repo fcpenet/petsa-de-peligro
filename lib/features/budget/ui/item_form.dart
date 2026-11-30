@@ -7,6 +7,7 @@ import '../../../core/db/database.dart';
 import '../../../core/money.dart';
 import '../../../core/ui/adaptive.dart';
 import '../data/budget_repository.dart';
+import '../domain/item_tree.dart';
 
 const itemKindLabels = {
   ItemKind.expense: 'Expense',
@@ -15,8 +16,9 @@ const itemKindLabels = {
 };
 
 /// Opens the expense form. With [existing] it edits; otherwise it adds,
-/// optionally pre-filled with an account or as a sub-expense of the
-/// collection [parentId].
+/// optionally pre-filled with an account, as a sub-expense of the
+/// collection [parentId], or as a purchase when [parentId] is a
+/// sub-expense (a budget line).
 Future<void> showItemForm(
   BuildContext context, {
   required String monthId,
@@ -76,7 +78,7 @@ class _ItemFormState extends ConsumerState<ItemForm> {
   late bool _isCollection = _existing?.isCollection ?? false;
   late String? _accountId = _existing?.accountId ?? widget.initialAccountId;
   late ItemKind _kind = _existing?.kind ?? ItemKind.expense;
-  late ItemStatus _status = _existing?.status ?? ItemStatus.planned;
+  late ItemStatus _status = _existing?.status ?? _defaultStatus(_parentId);
   bool get _paid => _effectiveStatus == ItemStatus.paid;
   late DateTime _paidAt = _existing?.paidAt ?? DateTime.now();
   late String? _paidFrom = _existing?.paidFromAccountId;
@@ -86,6 +88,34 @@ class _ItemFormState extends ConsumerState<ItemForm> {
   String? _error;
 
   BudgetRepository get _repo => ref.read(budgetRepositoryProvider);
+
+  ItemTree get _tree =>
+      ItemTree(ref.read(itemsProvider(widget.monthId)).value ?? const []);
+
+  /// A purchase is usually recorded once it's bought: paid, or charged on
+  /// a card. A sub-expense of an allotted collection starts allotted (the
+  /// money is already set aside). Anything else starts planned.
+  ItemStatus _defaultStatus(String? parentId) {
+    final parent = parentId == null ? null : _tree.byId[parentId];
+    if (parent == null) return ItemStatus.planned;
+    if (parent.parentId == null) {
+      return parent.status == ItemStatus.allotted
+          ? ItemStatus.allotted
+          : ItemStatus.planned;
+    }
+    return _onCardAccount(_accountId ?? _tree.accountOf(parent))
+        ? ItemStatus.charged
+        : ItemStatus.paid;
+  }
+
+  bool _onCardAccount(String? id) {
+    final accounts = ref.read(accountsProvider).value ?? const <Account>[];
+    return accounts.any((a) => a.id == id && a.type == AccountType.creditCard);
+  }
+
+  /// Adds a purchase to the expense being edited, on top of this form.
+  void _addPurchase() =>
+      showItemForm(context, monthId: widget.monthId, parentId: _existing!.id);
 
   @override
   void dispose() {
@@ -124,7 +154,9 @@ class _ItemFormState extends ConsumerState<ItemForm> {
           note: note,
           isCollection: collection,
         );
-        if (status != ItemStatus.planned && !collection) {
+        if (collection && status != ItemStatus.planned) {
+          await _repo.setStatus(id, status, paidAt: _paidAt);
+        } else if (status != ItemStatus.planned) {
           await _repo.setStatus(
             id,
             status,
@@ -147,13 +179,16 @@ class _ItemFormState extends ConsumerState<ItemForm> {
         if (parentId != existing.parentId) {
           await _repo.setParent(existing.id, parentId);
         }
-        if (!collection &&
-            (status != existing.status ||
-                (status == ItemStatus.paid &&
-                    (!_sameDay(_paidAt, existing.paidAt) ||
-                        _paidFrom != existing.paidFromAccountId)) ||
-                (status == ItemStatus.charged &&
-                    !_sameDay(_chargedAt, existing.chargedAt)))) {
+        if (collection) {
+          if (status != existing.status) {
+            await _repo.setStatus(existing.id, status, paidAt: _paidAt);
+          }
+        } else if (status != existing.status ||
+            (status == ItemStatus.paid &&
+                (!_sameDay(_paidAt, existing.paidAt) ||
+                    _paidFrom != existing.paidFromAccountId)) ||
+            (status == ItemStatus.charged &&
+                !_sameDay(_chargedAt, existing.chargedAt))) {
           await _repo.setStatus(
             existing.id,
             status,
@@ -176,12 +211,13 @@ class _ItemFormState extends ConsumerState<ItemForm> {
     final existing = _existing!;
     final items = ref.read(itemsProvider(widget.monthId)).value ?? const [];
     final children = items.where((i) => i.parentId == existing.id).length;
+    final what = existing.parentId == null ? 'sub-expense' : 'purchase';
     final ok = await confirmDelete(
       context,
       '“${existing.name}”',
       detail: children == 0
           ? null
-          : 'Its $children sub-expense${children == 1 ? '' : 's'} will be '
+          : 'Its $children $what${children == 1 ? '' : 's'} will be '
                 'deleted too.',
     );
     if (!ok) return;
@@ -200,18 +236,27 @@ class _ItemFormState extends ConsumerState<ItemForm> {
   /// Whether this expense is paid from a credit card (its own account, or
   /// its collection's), which allows the Charged status.
   bool _onCard() {
-    final accounts = ref.read(accountsProvider).value ?? const <Account>[];
-    final items =
-        ref.read(itemsProvider(widget.monthId)).value ?? const <BudgetItem>[];
-    final parentAccount = _isSub
-        ? items.where((i) => i.id == _parentId).firstOrNull?.accountId
-        : null;
-    final id = _accountId ?? parentAccount;
-    return accounts.any((a) => a.id == id && a.type == AccountType.creditCard);
+    if (_isLine) return false; // a line with purchases isn't charged itself
+    if (_isCollection && !_isSub) return false; // its sub-expenses are
+    final tree = _tree;
+    final parent = _isSub && _parentId != null ? tree.byId[_parentId] : null;
+    return _onCardAccount(
+      _accountId ?? (parent == null ? null : tree.accountOf(parent)),
+    );
   }
 
-  /// [_status], except Charged falls back to Allotted off a card.
-  ItemStatus get _effectiveStatus => _status == ItemStatus.charged && !_onCard()
+  /// Editing a sub-expense that has purchases under it.
+  bool get _isLine =>
+      _existing != null &&
+      _existing.parentId != null &&
+      _tree.hasChildren(_existing.id);
+
+  /// [_status], except Charged falls back to Allotted off a card. A
+  /// collection keeps Charged when it got it from its sub-expenses.
+  ItemStatus get _effectiveStatus =>
+      _status == ItemStatus.charged &&
+          !_onCard() &&
+          !(_isCollection && !_isSub && _existing?.status == ItemStatus.charged)
       ? ItemStatus.allotted
       : _status;
 
@@ -242,10 +287,25 @@ class _ItemFormState extends ConsumerState<ItemForm> {
     final accounts = ref.watch(accountsProvider).value ?? const [];
     final items = ref.watch(itemsProvider(widget.monthId)).value ?? const [];
     final accountName = {for (final a in accounts) a.id: a.name};
+    final tree = ItemTree(items);
+    // Where it can go: a collection, or a line in one (as a purchase). A
+    // line with purchases can only go in a collection.
     final collections = [
-      for (final i in items)
-        if (i.isCollection && i.parentId == null && i.id != _existing?.id) i,
+      for (final c in items)
+        if (c.isCollection && c.parentId == null && c.id != _existing?.id) ...[
+          c,
+          if (!_isLine)
+            for (final l in tree.childrenOf(c.id))
+              if (l.id != _existing?.id && tree.canHoldPurchases(l)) l,
+        ],
     ];
+    String parentLabel(BudgetItem p) {
+      final collection = tree.parentOf(p);
+      return collection == null
+          ? [p.name, ?accountName[p.accountId]].join(' · ')
+          : '${collection.name} › ${p.name}';
+    }
+
     final childCount = _existing == null
         ? 0
         : items.where((i) => i.parentId == _existing.id).length;
@@ -254,14 +314,26 @@ class _ItemFormState extends ConsumerState<ItemForm> {
         if (!a.archived || a.id == _accountId || a.id == _paidFrom) a,
     ];
     final parent = collections.where((c) => c.id == _parentId).firstOrNull;
+    final parentAccount = parent == null ? null : tree.accountOf(parent);
+    final isPurchase = _isSub && parent?.parentId != null;
     final collection = _isCollection && !_isSub;
+    final canHoldPurchases =
+        _existing != null && tree.canHoldPurchases(_existing);
 
     return Form(
       key: _formKey,
       child: FormLayout(
         title: _existing == null
-            ? (collection ? 'Add collection' : 'Add expense')
-            : (collection ? 'Edit collection' : 'Edit expense'),
+            ? (collection
+                  ? 'Add collection'
+                  : isPurchase
+                  ? 'Add purchase'
+                  : 'Add expense')
+            : (collection
+                  ? 'Edit collection'
+                  : isPurchase
+                  ? 'Edit purchase'
+                  : 'Edit expense'),
         saving: _saving,
         error: _error,
         onSave: _save,
@@ -276,7 +348,9 @@ class _ItemFormState extends ConsumerState<ItemForm> {
               ),
               ButtonSegment(
                 value: true,
-                enabled: collections.isNotEmpty && childCount == 0,
+                enabled:
+                    collections.isNotEmpty &&
+                    (childCount == 0 || _existing?.parentId != null),
                 label: const Text('Sub-expense', key: Key('type-sub')),
                 icon: const Icon(Icons.subdirectory_arrow_right),
               ),
@@ -284,8 +358,9 @@ class _ItemFormState extends ConsumerState<ItemForm> {
             selected: {_isSub},
             onSelectionChanged: (s) => setState(() {
               _isSub = s.first;
-              if (_isSub && _parentId == null && collections.length == 1) {
-                _parentId = collections.single.id;
+              final tops = collections.where((c) => c.parentId == null);
+              if (_isSub && _parentId == null && tops.length == 1) {
+                _parentId = tops.single.id;
               }
             }),
           ),
@@ -303,17 +378,29 @@ class _ItemFormState extends ConsumerState<ItemForm> {
             DropdownButtonFormField<String>(
               key: const Key('field-parent'),
               initialValue: parent?.id,
-              decoration: const InputDecoration(labelText: 'Collection'),
+              decoration: const InputDecoration(
+                labelText: 'For',
+                helperText: 'A collection, or a planned line in one',
+              ),
+              isExpanded: true,
               items: [
                 for (final c in collections)
                   DropdownMenuItem(
+                    key: ValueKey('parent-${c.id}'),
                     value: c.id,
                     child: Text(
-                      [c.name, ?accountName[c.accountId]].join(' · '),
+                      parentLabel(c),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
               ],
-              onChanged: (v) => setState(() => _parentId = v),
+              onChanged: (v) => setState(() {
+                _parentId = v;
+                // Picking a line usually means recording a purchase.
+                if (_existing == null && _status == ItemStatus.planned) {
+                  _status = _defaultStatus(v);
+                }
+              }),
               validator: (v) => v == null ? 'Choose a collection' : null,
             ),
             const SizedBox(height: 12),
@@ -368,11 +455,11 @@ class _ItemFormState extends ConsumerState<ItemForm> {
                   value: null,
                   child: Text('No account'),
                 )
-              else if (_isSub && parent?.accountId != null)
+              else if (_isSub && parentAccount != null)
                 DropdownMenuItem<String?>(
                   value: null,
                   child: Text(
-                    'Same as ${parent!.name} (${accountName[parent.accountId] ?? '?'})',
+                    'Same as ${parent!.name} (${accountName[parentAccount] ?? '?'})',
                   ),
                 ),
               for (final a in accountChoices)
@@ -384,7 +471,7 @@ class _ItemFormState extends ConsumerState<ItemForm> {
             validator: (v) =>
                 v == null &&
                     !collection &&
-                    !(_isSub && (parent == null || parent.accountId != null))
+                    !(_isSub && (parent == null || parentAccount != null))
                 ? 'Choose an account'
                 : null,
           ),
@@ -434,17 +521,21 @@ class _ItemFormState extends ConsumerState<ItemForm> {
               ),
             ],
           ),
-          if (collection)
-            const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: Text(
-                'A collection follows its sub-expenses: paid when all are '
-                'paid, planned while any is planned. Ticking it pays them '
-                'all.',
-                style: TextStyle(fontSize: 12),
+          ...[
+            if (canHoldPurchases && !collection)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const Key('add-purchase'),
+                  onPressed: _addPurchase,
+                  icon: const Icon(Icons.add_shopping_cart),
+                  label: Text(
+                    childCount == 0
+                        ? 'Add a purchase'
+                        : 'Add a purchase · $childCount so far',
+                  ),
+                ),
               ),
-            )
-          else ...[
             const SizedBox(height: 8),
             const SizedBox(height: 4),
             SegmentedButton<ItemStatus>(
@@ -459,7 +550,7 @@ class _ItemFormState extends ConsumerState<ItemForm> {
                   value: ItemStatus.allotted,
                   label: Text('Allotted', key: Key('status-allotted')),
                 ),
-                if (_onCard())
+                if (_onCard() || _effectiveStatus == ItemStatus.charged)
                   const ButtonSegment(
                     value: ItemStatus.charged,
                     label: Text('Charged', key: Key('status-charged')),
@@ -475,19 +566,33 @@ class _ItemFormState extends ConsumerState<ItemForm> {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                switch (_effectiveStatus) {
-                  ItemStatus.planned =>
-                    'Budgeted; the money isn’t in the account yet',
-                  ItemStatus.allotted =>
-                    'The money is in the account, waiting to be paid',
-                  ItemStatus.charged =>
-                    'Charged on ${formatShortDate(_chargedAt)}; the card '
-                        'bill isn’t paid yet',
-                  ItemStatus.paid =>
-                    _onCard()
-                        ? 'Card bill paid on ${formatShortDate(_paidAt)}'
-                        : 'Paid on ${formatShortDate(_paidAt)}',
-                },
+                collection
+                    ? '${switch (_effectiveStatus) {
+                            ItemStatus.planned => 'Budgeted; the money isn’t in the account yet.',
+                            ItemStatus.allotted => 'The money is set aside: planned sub-expenses become allotted, and new ones start allotted.',
+                            ItemStatus.charged => 'All its sub-expenses are charged to a card.',
+                            ItemStatus.paid => 'Pays all its sub-expenses.',
+                          }} It follows its sub-expenses: paid when all are paid, '
+                          'planned while any is planned.'
+                    : _isLine
+                    ? (_effectiveStatus == ItemStatus.paid
+                          ? 'Done: only its purchases count; what’s left '
+                                'is released'
+                          : 'Open: what’s left after its purchases still '
+                                'counts as to pay. Mark it Paid when done.')
+                    : switch (_effectiveStatus) {
+                        ItemStatus.planned =>
+                          'Budgeted; the money isn’t in the account yet',
+                        ItemStatus.allotted =>
+                          'The money is in the account, waiting to be paid',
+                        ItemStatus.charged =>
+                          'Charged on ${formatShortDate(_chargedAt)}; the card '
+                              'bill isn’t paid yet',
+                        ItemStatus.paid =>
+                          _onCard()
+                              ? 'Card bill paid on ${formatShortDate(_paidAt)}'
+                              : 'Paid on ${formatShortDate(_paidAt)}',
+                      },
                 key: const Key('status-help'),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -502,7 +607,7 @@ class _ItemFormState extends ConsumerState<ItemForm> {
                   label: const Text('Change charge date'),
                 ),
               ),
-            if (_paid) ...[
+            if (_paid && !_isLine && !collection) ...[
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
@@ -516,7 +621,7 @@ class _ItemFormState extends ConsumerState<ItemForm> {
               Builder(
                 builder: (context) {
                   final plannedId =
-                      _accountId ?? (_isSub ? parent?.accountId : null);
+                      _accountId ?? (_isSub ? parentAccount : null);
                   final planned = accountName[plannedId];
                   return DropdownButtonFormField<String?>(
                     key: const Key('field-paid-from'),

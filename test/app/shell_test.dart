@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:petsa/core/db/database.dart';
+import 'package:petsa/core/ui/adaptive.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/november.dart';
@@ -44,7 +45,9 @@ void main() {
 
     await tester.tap(find.byKey(const Key('nav-budget')));
     await tester.pumpAndSettle();
-    expect(find.text('November 2026'), findsOneWidget); // current month
+    final now = DateTime.now();
+    final current = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    expect(find.text(monthLabel(current)), findsOneWidget);
     await closeApp(tester, db);
   });
 

@@ -1,4 +1,5 @@
 import '../../../core/db/database.dart';
+import 'item_tree.dart';
 
 /// A parent's status follows its sub-expenses: the least advanced one (paid
 /// only when all are paid, planned while any is planned). Returns null when
@@ -220,26 +221,14 @@ MonthTotals computeMonthTotals({
   Iterable<TopUp> topUps = const [],
   Iterable<Transfer> transfers = const [],
 }) {
-  final live = items.where((i) => i.deletedAt == null).toList();
-  final byId = {for (final i in live) i.id: i};
-  final childrenOf = <String, List<BudgetItem>>{
-    for (final i in live)
-      if (i.isCollection) i.id: [],
-  };
-  for (final item in live) {
-    if (item.parentId != null) {
-      (childrenOf[item.parentId!] ??= []).add(item);
-    }
-  }
-
-  /// A sub-expense without its own account is paid from its collection's.
-  String? accountOf(BudgetItem i) =>
-      i.accountId ?? (i.parentId == null ? null : byId[i.parentId]?.accountId);
+  final tree = ItemTree(items);
 
   final accountAllotted = <String?, int>{};
   final accountPaid = <String?, int>{};
   final accountPlanned = <String?, int>{};
   final accountCharged = <String?, int>{};
+  void add(Map<String?, int> m, String? account, int cents) =>
+      m.update(account, (v) => v + cents, ifAbsent: () => cents);
   var planned = 0;
   var charged = 0;
   // Planned minus actually paid, per account; becomes balanceByAccount.
@@ -252,44 +241,28 @@ MonthTotals computeMonthTotals({
   var paid = 0;
   var remaining = 0;
 
-  for (final item in live) {
-    final isLeaf = !childrenOf.containsKey(item.id);
-    if (!isLeaf) continue;
-    final account = accountOf(item);
-    accountAllotted.update(
-      account,
-      (v) => v + item.amountCents,
-      ifAbsent: () => item.amountCents,
-    );
-    if (item.status == ItemStatus.paid) {
-      accountPaid.update(
-        account,
-        (v) => v + item.amountCents,
-        ifAbsent: () => item.amountCents,
-      );
-      paid += item.amountCents;
-      final actual = item.paidFromAccountId ?? account;
+  // Expenses with nothing under them, plus what open lines have left.
+  for (final leaf in tree.leaves()) {
+    final account = leaf.accountId;
+    final cents = leaf.cents;
+    add(accountAllotted, account, cents);
+    if (leaf.status == ItemStatus.paid) {
+      add(accountPaid, account, cents);
+      paid += cents;
+      final actual = leaf.item.paidFromAccountId ?? account;
       if (actual != account) {
-        shift(account, item.amountCents); // set aside here, not spent
-        shift(actual, -item.amountCents); // spent here, not planned
+        shift(account, cents); // set aside here, not spent
+        shift(actual, -cents); // spent here, not planned
       }
     } else {
-      remaining += item.amountCents;
-      if (item.status == ItemStatus.charged) {
-        charged += item.amountCents;
-        accountCharged.update(
-          account,
-          (v) => v + item.amountCents,
-          ifAbsent: () => item.amountCents,
-        );
+      remaining += cents;
+      if (leaf.status == ItemStatus.charged) {
+        charged += cents;
+        add(accountCharged, account, cents);
       }
-      if (item.status == ItemStatus.planned) {
-        planned += item.amountCents;
-        accountPlanned.update(
-          account,
-          (v) => v + item.amountCents,
-          ifAbsent: () => item.amountCents,
-        );
+      if (leaf.status == ItemStatus.planned) {
+        planned += cents;
+        add(accountPlanned, account, cents);
       }
     }
   }
@@ -298,36 +271,44 @@ MonthTotals computeMonthTotals({
   var allotted = 0;
   var slack = 0;
 
-  for (final item in live.where((i) => i.parentId == null)) {
-    final children = childrenOf[item.id];
-    if (children == null) {
-      allotted += item.amountCents;
-      continue;
-    }
+  /// Totals for a collection or line; each child takes [take] of its budget.
+  ParentTotals parentTotals(
+    BudgetItem parent,
+    int Function(BudgetItem child) take,
+  ) {
     final usedByAccount = <String?, int>{};
     var used = 0;
     var childPaid = 0;
     var paidCount = 0;
+    final children = tree.childrenOf(parent.id);
     for (final c in children) {
-      used += c.amountCents;
-      usedByAccount.update(
-        accountOf(c),
-        (v) => v + c.amountCents,
-        ifAbsent: () => c.amountCents,
-      );
+      final cents = take(c);
+      used += cents;
+      add(usedByAccount, tree.accountOf(c), cents);
       if (c.status == ItemStatus.paid) {
-        childPaid += c.amountCents;
+        childPaid += cents;
         paidCount++;
       }
     }
-    final totals = ParentTotals(
-      budgetCents: item.amountCents,
+    return ParentTotals(
+      budgetCents: parent.amountCents,
       usedCents: used,
       paidCents: childPaid,
       childCount: children.length,
       paidCount: paidCount,
       usedByAccount: usedByAccount,
     );
+  }
+
+  for (final item in tree.items.where((i) => i.parentId == null)) {
+    if (!item.isCollection && !tree.hasChildren(item.id)) {
+      allotted += item.amountCents;
+      continue;
+    }
+    for (final line in tree.childrenOf(item.id).where(tree.isLine)) {
+      byParent[line.id] = parentTotals(line, (p) => p.amountCents);
+    }
+    final totals = parentTotals(item, tree.reservedCents);
     byParent[item.id] = totals;
     allotted += totals.effectiveAllottedCents;
     slack += totals.slackCents;

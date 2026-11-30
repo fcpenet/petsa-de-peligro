@@ -1,5 +1,6 @@
 import '../../../core/db/database.dart';
 import '../../budget/domain/budget_calculator.dart';
+import '../../budget/domain/item_tree.dart';
 
 /// One account's month: what was budgeted from it and how far along it is.
 class AccountSummary {
@@ -137,8 +138,7 @@ MonthSummary summarizeRange({
   List<Transfer> transfers = const [],
 }) {
   final parents = {for (final i in items) ?i.parentId};
-  bool counts(BudgetItem i) {
-    if (i.isCollection || parents.contains(i.id)) return true;
+  bool inRange(BudgetItem i) {
     final ym = yearMonthOf[i.monthId];
     return ym != null && _inRange(itemDate(i, ym), range);
   }
@@ -147,7 +147,14 @@ MonthSummary summarizeRange({
     accounts: accounts,
     items: [
       for (final i in items)
-        if (counts(i)) i,
+        if (i.isCollection || (i.parentId == null && parents.contains(i.id)))
+          i
+        // A budget line is kept so its purchases find their account; out
+        // of range, what it has left doesn't count (as if done).
+        else if (parents.contains(i.id))
+          inRange(i) ? i : i.copyWith(status: ItemStatus.paid)
+        else if (inRange(i))
+          i,
     ],
     transfers: [
       for (final t in transfers)
@@ -175,10 +182,7 @@ MonthSummary _summarize({
     incomes: const [],
     transfers: transfers,
   );
-  final byId = {for (final i in live) i.id: i};
-  final parents = {for (final i in live) ?i.parentId};
-  String? accountOf(BudgetItem i) =>
-      i.accountId ?? (i.parentId == null ? null : byId[i.parentId]?.accountId);
+  final tree = ItemTree(live);
 
   final summaries = <AccountSummary>[];
   var hidden = 0;
@@ -198,8 +202,8 @@ MonthSummary _summarize({
       items: [
         for (final i in live)
           if (!i.isCollection &&
-              !parents.contains(i.id) &&
-              accountOf(i) == account.id)
+              !tree.hasChildren(i.id) &&
+              tree.accountOf(i) == account.id)
             i,
       ],
     );

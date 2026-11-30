@@ -1,7 +1,7 @@
 // ignore_for_file: invalid_use_of_visible_for_testing_member, invalid_use_of_protected_member
 // Wipes the TEST Turso database and fills it with the November sample
-// plus a salary top-up, an expense paid from another account and a
-// "Monthly" template.
+// plus a salary top-up, an expense paid from another account, a Milk
+// budget line with purchases and a "Monthly" template.
 // Not part of the normal suite (lives outside test/). Run explicitly:
 //
 //   flutter test tool/seed_demo_test.dart --dart-define-from-file=.env.test.local
@@ -49,6 +49,23 @@ void main() {
       paidAt: DateTime(2026, 11, 16),
       paidFromAccountId: ids.accounts['UB'],
     );
+    // A budget line in Misc with two purchases.
+    final milk = await BudgetRepository(db).addItem(
+      monthId: ids.monthId,
+      name: 'Milk',
+      amountCents: 100000,
+      parentId: ids.misc,
+    );
+    for (final (day, cents) in [(3, 25000), (10, 27500)]) {
+      await BudgetRepository(db).addItem(
+        monthId: ids.monthId,
+        name: 'milk 2L',
+        amountCents: cents,
+        parentId: milk,
+        status: ItemStatus.paid,
+        paidAt: DateTime(2026, 11, day),
+      );
+    }
     await TemplateRepository(db)
         .saveFromMonth(monthId: ids.monthId, name: 'Monthly');
     await db.close();

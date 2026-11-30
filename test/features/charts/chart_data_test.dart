@@ -75,6 +75,30 @@ void main() {
       expect(data.byStatus[ItemStatus.planned], 0);
     });
 
+    test('purchases count under their line, plus what it has left', () async {
+      final milk = await repo.addItem(
+        monthId: ids.monthId,
+        name: 'Milk',
+        amountCents: php(1000),
+        parentId: ids.misc,
+      );
+      for (final pesos in [250, 300]) {
+        await repo.addItem(
+          monthId: ids.monthId,
+          name: 'milk 2L',
+          amountCents: php(pesos),
+          parentId: milk,
+          status: ItemStatus.paid,
+        );
+      }
+      final data = chartDataFor(await repo.itemsFor(ids.monthId));
+      expect(data.byName.firstWhere((e) => e.$1 == 'Milk').$2, php(1000));
+      expect(data.byName.any((e) => e.$1 == 'milk 2L'), isFalse);
+      // The ₱450 Milk has left is still planned.
+      expect(data.byStatus[ItemStatus.planned], php(15576.26 + 450));
+      expect(data.byStatus[ItemStatus.paid], php(36549 + 550));
+    });
+
     test('all one kind by default', () async {
       final data = chartDataFor(await repo.itemsFor(ids.monthId));
       expect(data.byKind, [(ItemKind.expense, php(52125.26))]);

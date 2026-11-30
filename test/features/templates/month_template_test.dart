@@ -88,6 +88,21 @@ void main() {
       expect(t.itemCount, 5);
     });
 
+    test('keeps budget lines but never their purchases', () {
+      final t = templateFromMonth(
+        items: [
+          item('Groceries', 500000, collection: true, account: 'wallet'),
+          item('Milk', 100000, parent: 'Groceries'),
+          item('milk 2L', 25000, parent: 'Milk', status: ItemStatus.paid),
+        ],
+        incomes: const [],
+        includeSubExpenses: true,
+      );
+      expect(t.items.single.children.map((c) => c.name), ['Milk']);
+      expect(t.items.single.children.single.children, isEmpty);
+      expect(t.itemCount, 2);
+    });
+
     test('can leave out incomes', () {
       final t = templateFromMonth(
         items: items,

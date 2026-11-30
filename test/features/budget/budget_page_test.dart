@@ -272,7 +272,8 @@ void main() {
       expect(find.text('Add collection'), findsOneWidget);
       expect(find.text('Budget (optional)'), findsOneWidget);
       expect(find.text('Account (optional)'), findsOneWidget);
-      expect(find.byKey(const Key('field-status')), findsNothing);
+      expect(find.byKey(const Key('field-status')), findsOneWidget);
+      expect(find.byKey(const Key('status-charged')), findsNothing);
       await tester.enterText(find.byKey(const Key('field-name')), 'Gifts');
       await tester.enterText(find.byKey(const Key('field-amount')), '3000');
       await save(tester);

@@ -34,6 +34,148 @@ void budgetRepositoryTests(Future<AppDatabase> Function() openDb) {
 
   Future<ItemStatus> statusOf(String id) async => (await repo.item(id)).status;
 
+  group('budget lines', () {
+    late String groceries;
+    late String milk;
+    late String card;
+
+    setUp(() async {
+      card = await accounts.createAccount(
+        name: 'Card',
+        type: AccountType.creditCard,
+      );
+      groceries = await repo.addItem(
+        monthId: monthId,
+        name: 'Groceries',
+        isCollection: true,
+        accountId: wallet,
+        amountCents: php(5000),
+      );
+      milk = await repo.addItem(
+        monthId: monthId,
+        name: 'Milk',
+        amountCents: php(1000),
+        parentId: groceries,
+      );
+    });
+
+    Future<String> buy(
+      int pesos, {
+      ItemStatus status = ItemStatus.paid,
+      String? accountId,
+    }) => repo.addItem(
+      monthId: monthId,
+      name: 'milk 2L',
+      amountCents: php(pesos),
+      parentId: milk,
+      accountId: accountId,
+      status: status,
+    );
+
+    test('a purchase can start paid or charged', () async {
+      final paid = await buy(250);
+      expect(await statusOf(paid), ItemStatus.paid);
+      expect((await repo.item(paid)).paidAt, now);
+      final charged = await buy(
+        250,
+        status: ItemStatus.charged,
+        accountId: card,
+      );
+      expect(await statusOf(charged), ItemStatus.charged);
+    });
+
+    test('a purchase inherits the collection account', () async {
+      // Wallet isn't a card, so charging is refused.
+      expect(
+        () => buy(250, status: ItemStatus.charged),
+        throwsA(isA<BudgetException>()),
+      );
+    });
+
+    test(
+      'purchases never change the line; the line changes the collection',
+      () async {
+        await buy(250);
+        expect(await statusOf(milk), ItemStatus.planned);
+        await repo.setStatus(milk, ItemStatus.paid); // done
+        expect(await statusOf(groceries), ItemStatus.paid);
+      },
+    );
+
+    test('marking the line or the collection leaves purchases alone', () async {
+      final p = await buy(250, status: ItemStatus.allotted);
+      await repo.setStatus(groceries, ItemStatus.paid);
+      expect(await statusOf(milk), ItemStatus.paid);
+      expect(await statusOf(p), ItemStatus.allotted);
+      await repo.setStatus(milk, ItemStatus.allotted);
+      expect(await statusOf(p), ItemStatus.allotted);
+    });
+
+    test('a line cannot be charged', () async {
+      await buy(250);
+      expect(
+        () => repo.setStatus(milk, ItemStatus.charged),
+        throwsA(isA<BudgetException>()),
+      );
+    });
+
+    test('deleting the collection takes the purchases with it', () async {
+      final p = await buy(250);
+      await repo.deleteItem(groceries);
+      expect(() => repo.item(p), throwsA(isA<BudgetException>()));
+      expect(await repo.itemsFor(monthId), isEmpty);
+    });
+
+    test('a line with purchases moves between collections only', () async {
+      await buy(250);
+      final other = await repo.addItem(
+        monthId: monthId,
+        name: 'Household',
+        isCollection: true,
+        accountId: wallet,
+        amountCents: php(2000),
+      );
+      await repo.setParent(milk, other);
+      expect((await repo.item(milk)).parentId, other);
+      expect(() => repo.setParent(milk, null), throwsA(isA<BudgetException>()));
+      final eggs = await repo.addItem(
+        monthId: monthId,
+        name: 'Eggs',
+        amountCents: php(500),
+        parentId: other,
+      );
+      expect(() => repo.setParent(milk, eggs), throwsA(isA<BudgetException>()));
+    });
+
+    test('a purchase moves to another line or into the collection', () async {
+      final p = await buy(250);
+      final eggs = await repo.addItem(
+        monthId: monthId,
+        name: 'Eggs',
+        amountCents: php(500),
+        parentId: groceries,
+      );
+      await repo.setParent(p, eggs);
+      expect((await repo.item(p)).parentId, eggs);
+      await repo.setParent(p, groceries);
+      expect((await repo.item(p)).parentId, groceries);
+    });
+
+    test('totals count the open rest, and drop it once done', () async {
+      await buy(250);
+      await buy(500);
+      var totals = await repo.totalsFor(monthId);
+      expect(totals.byParent[milk]!.usedCents, php(750));
+      expect(totals.remainingCents, php(250)); // milk still to buy
+      expect(totals.byParent[groceries]!.usedCents, php(1000));
+
+      await repo.setStatus(milk, ItemStatus.paid);
+      totals = await repo.totalsFor(monthId);
+      expect(totals.remainingCents, 0);
+      expect(totals.byParent[groceries]!.usedCents, php(750));
+    });
+  });
+
   group('months', () {
     test('ensureMonth is idempotent', () async {
       final again = await repo.ensureMonth('2026-11');
@@ -219,7 +361,7 @@ void budgetRepositoryTests(Future<AppDatabase> Function() openDb) {
       );
     });
 
-    test('sub-expenses cannot be nested more than one level', () async {
+    test('purchases go under a line, and no deeper', () async {
       final misc = await repo.addItem(
         monthId: monthId,
         name: 'Misc',
@@ -227,18 +369,25 @@ void budgetRepositoryTests(Future<AppDatabase> Function() openDb) {
         accountId: wallet,
         amountCents: php(5000),
       );
-      final child = await repo.addItem(
+      final line = await repo.addItem(
         monthId: monthId,
         name: 'lazada',
         amountCents: php(549),
         parentId: misc,
       );
+      final purchase = await repo.addItem(
+        monthId: monthId,
+        name: 'cable',
+        amountCents: 1,
+        parentId: line,
+      );
+      expect((await repo.item(purchase)).parentId, line);
       expect(
         () => repo.addItem(
           monthId: monthId,
           name: 'too deep',
           amountCents: 1,
-          parentId: child,
+          parentId: purchase,
         ),
         throwsA(isA<BudgetException>()),
       );

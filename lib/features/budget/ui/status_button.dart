@@ -44,15 +44,21 @@ class StatusButton extends StatelessWidget {
     required this.status,
     required this.next,
     required this.onPressed,
+    this.customTooltip,
   });
 
   final ItemStatus status;
   final ItemStatus next;
   final VoidCallback onPressed;
 
+  /// Replaces the usual wording (a budget line explains itself).
+  final String? customTooltip;
+
+  /// What it means and what a tap does (a line words this its own way).
   String get tooltip =>
+      customTooltip ??
       '${statusMeanings[status]}. '
-      'Tap to mark ${statusLabels[next]!.toLowerCase()}.';
+          'Tap to mark ${statusLabels[next]!.toLowerCase()}.';
 
   @override
   Widget build(BuildContext context) => IconButton(

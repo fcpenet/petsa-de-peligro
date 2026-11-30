@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import '../../../core/db/database.dart';
 import '../domain/budget_calculator.dart';
+import '../domain/item_tree.dart';
 import '../domain/status_planner.dart';
 
 class BudgetException implements Exception {
@@ -245,9 +246,11 @@ class BudgetRepository {
 
   // ----------------------------------------------------------------- items
 
-  /// Adds an expense, or a sub-expense of the collection [parentId].
-  /// With [isCollection] the expense holds sub-expenses and [amountCents]
-  /// is its budget.
+  /// Adds an expense, a sub-expense of the collection [parentId], or a
+  /// purchase when [parentId] is a sub-expense (a budget line, see
+  /// [ItemTree]). With [isCollection] the expense holds sub-expenses and
+  /// [amountCents] is its budget. A [status] other than planned is set
+  /// right after, as [setStatus] would (e.g. a purchase already paid).
   Future<String> addItem({
     required String monthId,
     required String name,
@@ -259,6 +262,38 @@ class BudgetRepository {
     String? note,
     int? sortOrder,
     bool isCollection = false,
+    ItemStatus status = ItemStatus.planned,
+    DateTime? paidAt,
+  }) async {
+    final id = await _insertItem(
+      monthId: monthId,
+      name: name,
+      amountCents: amountCents,
+      accountId: accountId,
+      parentId: parentId,
+      kind: kind,
+      dueDay: dueDay,
+      note: note,
+      sortOrder: sortOrder,
+      isCollection: isCollection,
+    );
+    if (status != ItemStatus.planned) {
+      await setStatus(id, status, paidAt: paidAt);
+    }
+    return id;
+  }
+
+  Future<String> _insertItem({
+    required String monthId,
+    required String name,
+    required int amountCents,
+    String? accountId,
+    String? parentId,
+    required ItemKind kind,
+    int? dueDay,
+    String? note,
+    int? sortOrder,
+    required bool isCollection,
   }) async {
     _checkAmount(amountCents);
     _checkDueDay(dueDay);
@@ -289,8 +324,11 @@ class BudgetRepository {
     final family = await _family(parentId);
     final parent = family[parentId];
     if (parent == null) throw BudgetException('Item $parentId not found');
-    _checkCollection(parent);
-    if (parent.accountId == null && accountId == null) {
+    _checkParent(family, parent);
+    final parentAccount =
+        parent.accountId ??
+        (parent.parentId == null ? null : family[parent.parentId!]?.accountId);
+    if (parentAccount == null && accountId == null) {
       throw BudgetException(
         '“${parent.name}” has no account, so its sub-expenses need one',
       );
@@ -371,18 +409,29 @@ class BudgetRepository {
     if (item == null) throw BudgetException('Item $id not found');
     if (item.parentId == parentId) return;
 
+    final hasPurchases =
+        item.parentId != null && family.childrenOf(id).isNotEmpty;
     BudgetItem? newParent;
+    if (parentId == null && hasPurchases) {
+      throw BudgetException(
+        'Move or delete its purchases before taking it out of the collection',
+      );
+    }
     if (parentId != null) {
       newParent = target?[parentId];
       if (newParent == null) throw BudgetException('Collection not found');
-      _checkCollection(newParent);
+      _checkParent(target!, newParent);
       if (newParent.monthId != item.monthId) {
         throw BudgetException('Sub-expense must be in the same month');
       }
-      if (item.isCollection || family.childrenOf(id).isNotEmpty) {
+      if (item.isCollection ||
+          (!hasPurchases && family.childrenOf(id).isNotEmpty)) {
         throw BudgetException(
           'A collection cannot go inside another collection',
         );
+      }
+      if (hasPurchases && newParent.parentId != null) {
+        throw BudgetException('A line with purchases cannot go inside a line');
       }
     }
 
@@ -443,9 +492,7 @@ class BudgetRepository {
     final family = await _family(id);
     final item = family[id];
     if (item == null) throw BudgetException('Item $id not found');
-    final planned =
-        item.accountId ??
-        (item.parentId == null ? null : family[item.parentId!]?.accountId);
+    final planned = ItemTree(family.items).accountOf(item);
     final paidFrom = status == ItemStatus.paid && paidFromAccountId != planned
         ? paidFromAccountId
         : null;
@@ -647,12 +694,17 @@ class BudgetRepository {
       );
     }
 
+    // A collection takes its sub-expenses and their purchases with it.
+    final childIds = [for (final c in family.childrenOf(id)) c.id];
     await _db.batch((b) {
       b.update(
         _db.items,
         ItemsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
         where: (i) =>
-            (i.id.equals(id) | i.parentId.equals(id)) & i.deletedAt.isNull(),
+            (i.id.equals(id) |
+                i.parentId.equals(id) |
+                i.parentId.isIn(childIds)) &
+            i.deletedAt.isNull(),
       );
       if (parentId != null && parentPatch != null) {
         _writePatch(b, parentId, parentPatch, now);
@@ -901,7 +953,8 @@ class BudgetRepository {
       ]);
   }
 
-  /// One query: the item, its children, its parent and its siblings.
+  /// One query: the item, its children, its parent, its siblings and its
+  /// grandparent (a purchase's collection).
   Future<ItemFamily> _family(String id) async {
     final rows = await _db
         .customSelect(
@@ -909,6 +962,8 @@ class BudgetRepository {
           '  id = ?1 OR parent_id = ?1'
           '  OR id = (SELECT parent_id FROM items WHERE id = ?1)'
           '  OR parent_id = (SELECT parent_id FROM items WHERE id = ?1)'
+          '  OR id = (SELECT parent_id FROM items WHERE id ='
+          '    (SELECT parent_id FROM items WHERE id = ?1))'
           ')',
           variables: [Variable.withString(id)],
           readsFrom: {_db.items},
@@ -956,9 +1011,19 @@ class BudgetRepository {
     isCollection: false,
   );
 
-  void _checkCollection(BudgetItem parent) {
+  /// [parent] can hold [family]'s new child: a top-level collection, or a
+  /// sub-expense of one (the child is then a purchase on that line).
+  void _checkParent(ItemFamily family, BudgetItem parent) {
     if (parent.parentId != null) {
-      throw BudgetException('Sub-expenses cannot have sub-expenses');
+      final collection = family[parent.parentId!];
+      if (parent.isCollection ||
+          collection == null ||
+          collection.parentId != null) {
+        throw BudgetException(
+          'Purchases go under a planned line in a collection',
+        );
+      }
+      return;
     }
     if (!parent.isCollection) {
       throw BudgetException('“${parent.name}” is not a collection');

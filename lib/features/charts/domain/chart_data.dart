@@ -1,9 +1,10 @@
 import '../../../core/db/database.dart';
 import '../../budget/domain/budget_calculator.dart';
+import '../../budget/domain/item_tree.dart';
 
-/// Totals for the charts, from expenses only: collections with
-/// sub-expenses are left out (their sub-expenses count instead), so nothing
-/// is counted twice.
+/// Totals for the charts, from expenses only: collections and budget lines
+/// are left out (what's under them counts instead, plus what an open line
+/// has left), so nothing is counted twice.
 class ChartData {
   ChartData({
     required this.byStatus,
@@ -45,9 +46,7 @@ ChartData chartDataFor(
   Iterable<BudgetItem> items, {
   bool Function(BudgetItem item)? include,
 }) {
-  final live = items.where((i) => i.deletedAt == null).toList();
-  final byId = {for (final i in live) i.id: i};
-  final parents = {for (final i in live) ?i.parentId};
+  final tree = ItemTree(items);
 
   final byStatus = {for (final s in ItemStatus.values) s: 0};
   final byAccount = <String?, Map<ItemStatus, int>>{};
@@ -55,20 +54,22 @@ ChartData chartDataFor(
   final displayName = <String, String>{};
   final byKind = <ItemKind, int>{};
 
-  for (final i in live) {
-    if (parents.contains(i.id)) continue; // counted through its children
+  // Expenses with nothing under them, and what open lines have left.
+  for (final leaf in tree.leaves()) {
+    final i = leaf.item;
     if (include != null && !include(i)) continue;
-    final cents = i.amountCents;
+    final cents = leaf.cents;
     if (cents == 0) continue;
-    byStatus[i.status] = byStatus[i.status]! + cents;
-    final account = i.accountId ?? byId[i.parentId]?.accountId;
+    byStatus[leaf.status] = byStatus[leaf.status]! + cents;
     final perStatus = byAccount.putIfAbsent(
-      account,
+      leaf.accountId,
       () => {for (final s in ItemStatus.values) s: 0},
     );
-    perStatus[i.status] = perStatus[i.status]! + cents;
-    final key = i.name.trim().toLowerCase();
-    displayName.putIfAbsent(key, () => i.name.trim());
+    perStatus[leaf.status] = perStatus[leaf.status]! + cents;
+    // Purchases count under their line ("milk 2L" adds up as Milk).
+    final named = tree.isPurchase(i) ? tree.parentOf(i)! : i;
+    final key = named.name.trim().toLowerCase();
+    displayName.putIfAbsent(key, () => named.name.trim());
     byName[key] = (byName[key] ?? 0) + cents;
     byKind[i.kind] = (byKind[i.kind] ?? 0) + cents;
   }

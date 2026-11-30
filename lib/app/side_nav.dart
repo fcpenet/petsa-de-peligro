@@ -5,6 +5,7 @@ import '../core/db/database.dart';
 import '../core/money.dart';
 import '../features/accounts/ui/account_form.dart';
 import '../features/budget/domain/budget_calculator.dart';
+import '../features/budget/domain/item_tree.dart';
 import 'providers.dart';
 
 typedef NavDestination = ({IconData icon, String label, String path});
@@ -146,16 +147,22 @@ class AccountLeft {
 
 AccountLeft accountLeftFor(List<BudgetItem> items) {
   final totals = computeMonthTotals(items: items, incomes: const []);
-  final live = items.where((i) => i.deletedAt == null).toList();
-  final loose = [
-    for (final i in live)
-      if (i.parentId == null && i.accountId == null && i.isCollection) i,
-  ];
+  final tree = ItemTree(items);
+  final loose = {
+    for (final i in tree.items)
+      if (i.parentId == null && i.accountId == null && i.isCollection) i.id,
+  };
   var unpaid = 0;
-  for (final c in loose) {
-    final children = live.where((i) => i.parentId == c.id).toList();
-    for (final leaf in children.isEmpty ? [c] : children) {
-      if (leaf.status != ItemStatus.paid) unpaid += leaf.amountCents;
+  for (final id in loose) {
+    // A collection with nothing in it yet is owed in full.
+    if (!tree.hasChildren(id) && tree.byId[id]!.status != ItemStatus.paid) {
+      unpaid += tree.byId[id]!.amountCents;
+    }
+  }
+  for (final leaf in tree.leaves()) {
+    if (leaf.status != ItemStatus.paid &&
+        loose.contains(tree.rootOf(leaf.item).id)) {
+      unpaid += leaf.cents;
     }
   }
   return AccountLeft(

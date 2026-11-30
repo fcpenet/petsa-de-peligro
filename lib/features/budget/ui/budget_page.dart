@@ -12,6 +12,7 @@ import '../../accounts/ui/account_form.dart';
 import '../../templates/ui/template_widgets.dart';
 import '../data/budget_repository.dart';
 import '../domain/budget_calculator.dart';
+import '../domain/item_tree.dart';
 import '../domain/status_filter.dart';
 import '../domain/status_planner.dart';
 import 'item_form.dart';
@@ -140,29 +141,22 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// Whether [item] is a card expense (so it can be charged).
-  static bool _onCard(
-    BudgetItem item,
-    List<BudgetItem> items,
-    Set<String> cards,
-  ) {
-    final account =
-        item.accountId ??
-        items.where((i) => i.id == item.parentId).firstOrNull?.accountId;
-    return cards.contains(account) &&
-        !item.isCollection &&
-        !items.any((i) => i.parentId == item.id);
-  }
+  /// Whether [item] is a card expense (so it can be charged): not a
+  /// collection or line, paid from a card (its own, or inherited).
+  static bool _onCard(BudgetItem item, ItemTree tree, Set<String> cards) =>
+      !item.isCollection &&
+      !tree.hasChildren(item.id) &&
+      cards.contains(tree.accountOf(item));
 
   /// Where a tap on the status button takes [item]. Card expenses go
   /// planned → charged → paid (undoing paid leaves it charged); everything
   /// else toggles paid / allotted.
   static ItemStatus _nextStatus(
     BudgetItem item,
-    List<BudgetItem> items,
+    ItemTree tree,
     Set<String> cards,
   ) {
-    final onCard = _onCard(item, items, cards);
+    final onCard = _onCard(item, tree, cards);
     return switch (item.status) {
       ItemStatus.paid => onCard ? ItemStatus.charged : ItemStatus.allotted,
       ItemStatus.charged => ItemStatus.paid,
@@ -227,7 +221,7 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
   }
 
   void _toggle(BudgetItem item, List<BudgetItem> items, Set<String> cards) {
-    final status = _nextStatus(item, items, cards);
+    final status = _nextStatus(item, ItemTree(items), cards);
     final now = DateTime.now();
     final patches = planStatusChange(
       ItemFamily(items),
@@ -332,7 +326,9 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
             : _SelectionBar(
                 count: selected.length,
                 totalCents: selected.fold(0, (s, i) => s + i.amountCents),
-                canCharge: selected.any((i) => _onCard(i, allItems, cards)),
+                canCharge: selected.any(
+                  (i) => _onCard(i, ItemTree(allItems), cards),
+                ),
                 onStatus: _setSelectedStatus,
                 onDelete: _deleteSelected,
                 onClose: () => setState(_selected.clear),
@@ -414,13 +410,8 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
       for (final a in accounts)
         if (a.type == AccountType.creditCard) a.id,
     };
-    final childrenOf = <String, List<BudgetItem>>{
-      for (final i in items)
-        if (i.isCollection) i.id: [],
-    };
-    for (final i in items) {
-      if (i.parentId != null) (childrenOf[i.parentId!] ??= []).add(i);
-    }
+    final tree = ItemTree(items);
+    final leaves = tree.leaves();
     // Collections without an account get their own card; anything else
     // without one (only old data) is listed until an account is chosen.
     final looseCollections = [
@@ -435,7 +426,7 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
     final controls = _RowControls(
       selected: _selected,
       onSelect: _toggleSelected,
-      nextStatus: (i) => _nextStatus(i, items, cardIds),
+      nextStatus: (i) => _nextStatus(i, tree, cardIds),
     );
     final filter = StatusFilter(
       items,
@@ -458,8 +449,11 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
                 ])
         if (filter.matches(i)) i,
     ];
+    // What to list under each collection and line.
     final visibleChildren = {
-      for (final id in childrenOf.keys) id: filter.childrenOf(id),
+      for (final i in items)
+        if (i.isCollection || tree.hasChildren(i.id))
+          i.id: filter.childrenOf(i.id),
     };
     // While filtering, sections with nothing to show are hidden.
     bool showSection(Account? account, {bool collections = false}) =>
@@ -489,6 +483,15 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
           collectionsCard: collections,
           controls: controls,
           items: topLevel(account, collections: collections),
+          leaves: [
+            for (final l in leaves)
+              if (tree.rootOf(l.item).id case final root
+                  when topLevel(
+                    account,
+                    collections: collections,
+                  ).any((t) => t.id == root))
+                l,
+          ],
           childrenOf: visibleChildren,
           totals: totals,
           accountName: accountName,
@@ -556,20 +559,15 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
 
     // The pinned bar: what's left to pay in what's shown, and quick
     // filters for what isn't paid yet or is only charged.
+    bool inLoose(Leaf l) =>
+        looseCollections.any((c) => c.id == tree.rootOf(l.item).id);
     final scopeLeaves = [
-      for (final i in items)
-        if ((childrenOf[i.id] ?? const []).isEmpty &&
-            filter.matchesQuery(i) &&
+      for (final l in leaves)
+        if (filter.matchesQuery(l.item) &&
             (focusAccount != null
-                ? (i.accountId ??
-                          items
-                              .where((p) => p.id == i.parentId)
-                              .firstOrNull
-                              ?.accountId) ==
-                      focusAccount.id
-                : !focusCollections ||
-                      looseCollections.any((c) => c.id == i.parentId)))
-          i,
+                ? l.accountId == focusAccount.id
+                : !focusCollections || inLoose(l)))
+          l,
     ];
     final remainingIn = {
       for (final a in shownAccounts)
@@ -593,12 +591,9 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
           Icons.folder_outlined,
           'Collections',
           leftText(
-            looseCollections
-                .expand(
-                  (c) => childrenOf[c.id]!.isEmpty ? [c] : childrenOf[c.id]!,
-                )
-                .where((i) => i.status != ItemStatus.paid)
-                .fold(0, (s, i) => s + i.amountCents),
+            leaves
+                .where((l) => inLoose(l) && l.status != ItemStatus.paid)
+                .fold(0, (s, l) => s + l.cents),
           ),
         ),
       if (orphans.isNotEmpty && showSection(null))
@@ -632,14 +627,14 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
           ? totals.byAccount[focusAccount.id]?.remainingCents ?? 0
           : focusCollections
           ? scopeLeaves
-                .where((i) => i.status != ItemStatus.paid)
-                .fold(0, (s, i) => s + i.amountCents)
+                .where((l) => l.status != ItemStatus.paid)
+                .fold(0, (s, l) => s + l.cents)
           : totals.remainingCents,
       scope: focusAccount?.name ?? (focusCollections ? 'Collections' : null),
       leaves: scopeLeaves,
       showCharged:
           cardIds.isNotEmpty ||
-          scopeLeaves.any((i) => i.status == ItemStatus.charged),
+          scopeLeaves.any((l) => l.status == ItemStatus.charged),
       shown: filter.shown,
       onOnly: ref.read(shownStatusesProvider.notifier).only,
     );
@@ -673,17 +668,24 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
 
     if (focusAccount != null || focusCollections) {
       final id = focusAccount?.id;
-      final byId = {for (final i in items) i.id: i};
-      // Sub-expenses charged here from collections in other places.
+      final byId = tree.byId;
+      // Sub-expenses and purchases charged here from collections in other
+      // places.
       final elsewhere = [
         if (id != null)
           for (final i in items)
             if (i.parentId != null &&
+                !tree.hasChildren(i.id) &&
                 i.accountId == id &&
-                byId[i.parentId]?.accountId != id &&
+                byId[i.parentId] != null &&
+                tree.accountOf(byId[i.parentId]!) != id &&
                 filter.matches(i))
               i,
       ];
+      String whereIn(BudgetItem i) => [
+        for (BudgetItem? p = tree.parentOf(i); p != null; p = tree.parentOf(p))
+          p.name,
+      ].reversed.join(' › ');
       final accountTransfers = [
         for (final t in transfers)
           if (t.fromAccountId == id || t.toAccountId == id) t,
@@ -724,7 +726,7 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
                       _ItemRow(
                         item: i,
                         controls: controls,
-                        extra: 'In ${byId[i.parentId]?.name ?? '?'}',
+                        extra: 'In ${whereIn(i)}',
                         paidFrom: accountName[i.paidFromAccountId],
                         onToggle: () => _toggle(i, items, cardIds),
                         onTap: () => showItemForm(
@@ -849,7 +851,8 @@ class _RowControls {
   bool get selecting => selected.isNotEmpty;
 
   /// The status button, or a checkbox while picking expenses.
-  Widget leading(BudgetItem item, VoidCallback onToggle) => selecting
+  Widget leading(BudgetItem item, VoidCallback onToggle, {String? tooltip}) =>
+      selecting
       ? Checkbox(
           key: ValueKey('select-${item.id}'),
           value: selected.contains(item.id),
@@ -859,8 +862,136 @@ class _RowControls {
           key: ValueKey('paid-${item.id}'),
           status: item.status,
           next: nextStatus(item),
+          customTooltip: tooltip,
           onPressed: onToggle,
         );
+}
+
+/// A budget line inside a collection (Milk ₱1,000) and the purchases made
+/// against it. Its status says whether it's still open; marking it done
+/// releases what's left.
+class _LineBlock extends StatelessWidget {
+  const _LineBlock({
+    required this.line,
+    required this.purchases,
+    required this.totals,
+    required this.controls,
+    required this.accountName,
+    required this.onToggle,
+    required this.onEdit,
+    required this.onAdd,
+    this.extra,
+  });
+
+  final BudgetItem line;
+
+  /// The purchases to list (after filters).
+  final List<BudgetItem> purchases;
+  final ParentTotals? totals;
+  final _RowControls controls;
+  final Map<String, String> accountName;
+  final ValueChanged<BudgetItem> onToggle;
+  final ValueChanged<BudgetItem> onEdit;
+  final VoidCallback onAdd;
+
+  /// The line's account, when not the collection's.
+  final String? extra;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final used = totals?.usedCents ?? 0;
+    final count = totals?.childCount ?? purchases.length;
+    final left = line.amountCents - used;
+    final done = line.status == ItemStatus.paid;
+    final bought = '$count purchase${count == 1 ? '' : 's'}';
+    return Column(
+      key: ValueKey('line-${line.id}'),
+      children: [
+        ListTile(
+          key: ValueKey('item-${line.id}'),
+          contentPadding: const EdgeInsets.only(left: 28, right: 16),
+          selected: controls.selected.contains(line.id),
+          leading: controls.leading(
+            line,
+            () => onToggle(line),
+            tooltip: done
+                ? 'Done: ${formatPeso(used)} spent. Tap to reopen.'
+                : left > 0
+                ? '${formatPeso(left)} left to spend. Tap to mark done.'
+                : 'Tap to mark done.',
+          ),
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  line.name,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: done ? theme.colorScheme.outline : null,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.shopping_basket_outlined,
+                size: 16,
+                color: theme.colorScheme.outline,
+              ),
+            ],
+          ),
+          subtitle: Text(
+            [
+              ?extra,
+              done
+                  ? 'Done · $bought'
+                  : '${formatPeso(used)} of ${formatPeso(line.amountCents)}'
+                        ' · $bought',
+            ].join(' · '),
+          ),
+          trailing: Text(
+            done
+                ? formatPeso(used)
+                : left < 0
+                ? '${formatPeso(-left)} over'
+                : '${formatPeso(left)} left',
+            key: ValueKey('line-left-${line.id}'),
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: left < 0 && !done ? theme.colorScheme.error : null,
+            ),
+          ),
+          onTap: controls.selecting
+              ? () => controls.onSelect(line)
+              : () => onEdit(line),
+          onLongPress: () => controls.onSelect(line),
+        ),
+        for (final p in purchases)
+          _ItemRow(
+            item: p,
+            controls: controls,
+            paidFrom: accountName[p.paidFromAccountId],
+            indent: 48,
+            extra: p.accountId == null || p.accountId == line.accountId
+                ? null
+                : accountName[p.accountId],
+            onToggle: () => onToggle(p),
+            onTap: () => onEdit(p),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 48),
+            child: TextButton.icon(
+              key: ValueKey('add-to-${line.id}'),
+              onPressed: onAdd,
+              icon: const Icon(Icons.add_shopping_cart, size: 18),
+              label: Text('Add to ${line.name}'),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// Shown at the bottom while expenses are selected: what's picked, and
@@ -1141,6 +1272,7 @@ class _AccountSection extends StatelessWidget {
     this.collectionsCard = false,
     required this.controls,
     required this.items,
+    required this.leaves,
     required this.childrenOf,
     required this.totals,
     required this.accountName,
@@ -1164,6 +1296,9 @@ class _AccountSection extends StatelessWidget {
 
   /// Top-level expenses in this account.
   final List<BudgetItem> items;
+
+  /// What counts under [items] (see [ItemTree.leaves]).
+  final List<Leaf> leaves;
   final Map<String, List<BudgetItem>> childrenOf;
   final MonthTotals totals;
   final Map<String, String> accountName;
@@ -1181,17 +1316,15 @@ class _AccountSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final account = this.account;
-    final unpaidLeaves = [
-      for (final i in items) ...childrenOf[i.id] ?? [i],
-    ].where((i) => i.status != ItemStatus.paid);
+    final unpaidLeaves = leaves.where((l) => l.status != ItemStatus.paid);
     final remaining = collectionsCard
-        ? unpaidLeaves.fold(0, (s, i) => s + i.amountCents)
+        ? unpaidLeaves.fold(0, (s, l) => s + l.cents)
         : totals.byAccount[account?.id]?.remainingCents ?? 0;
     // Unpaid here that's charged to this account; the rest of `remaining`
     // comes from sub-expenses in other accounts' collections.
     final own = unpaidLeaves
-        .where((i) => i.accountId == null || i.accountId == account?.id)
-        .fold(0, (s, i) => s + i.amountCents);
+        .where((l) => l.accountId == null || l.accountId == account?.id)
+        .fold(0, (s, l) => s + l.cents);
     final fromOthers = remaining - own;
     return Card(
       key: collectionsCard
@@ -1284,11 +1417,12 @@ class _AccountSection extends StatelessWidget {
           collection: item,
           controls: controls,
           children: children,
-          totals: totals.byParent[item.id],
+          childrenOf: childrenOf,
+          byParent: totals.byParent,
           accountName: accountName,
           onToggle: onToggle,
           onEdit: onEdit,
-          onAdd: () => onAddSub(item),
+          onAddSub: onAddSub,
         )
       else
         _ItemRow(
@@ -1317,21 +1451,29 @@ class _CollectionBlock extends StatelessWidget {
     required this.collection,
     required this.controls,
     required this.children,
-    required this.totals,
+    required this.childrenOf,
+    required this.byParent,
     required this.accountName,
     required this.onToggle,
     required this.onEdit,
-    required this.onAdd,
+    required this.onAddSub,
   });
 
   final BudgetItem collection;
   final _RowControls controls;
   final List<BudgetItem> children;
-  final ParentTotals? totals;
+
+  /// What to list under each line (a sub-expense with purchases).
+  final Map<String, List<BudgetItem>> childrenOf;
+  final Map<String, ParentTotals> byParent;
   final Map<String, String> accountName;
   final ValueChanged<BudgetItem> onToggle;
   final ValueChanged<BudgetItem> onEdit;
-  final VoidCallback onAdd;
+
+  /// Adds to the collection, or to one of its lines.
+  final ValueChanged<BudgetItem> onAddSub;
+
+  ParentTotals? get totals => byParent[collection.id];
 
   @override
   Widget build(BuildContext context) {
@@ -1398,26 +1540,43 @@ class _CollectionBlock extends StatelessWidget {
               onLongPress: () => controls.onSelect(collection),
             ),
             for (final item in children)
-              _ItemRow(
-                item: item,
-                controls: controls,
-                paidFrom: accountName[item.paidFromAccountId],
-                indent: 24,
-                extra:
-                    item.accountId == null ||
-                        item.accountId == collection.accountId
-                    ? null
-                    : accountName[item.accountId],
-                onToggle: () => onToggle(item),
-                onTap: () => onEdit(item),
-              ),
+              if (childrenOf[item.id] case final purchases?)
+                _LineBlock(
+                  line: item,
+                  purchases: purchases,
+                  totals: byParent[item.id],
+                  controls: controls,
+                  accountName: accountName,
+                  extra:
+                      item.accountId == null ||
+                          item.accountId == collection.accountId
+                      ? null
+                      : accountName[item.accountId],
+                  onToggle: onToggle,
+                  onEdit: onEdit,
+                  onAdd: () => onAddSub(item),
+                )
+              else
+                _ItemRow(
+                  item: item,
+                  controls: controls,
+                  paidFrom: accountName[item.paidFromAccountId],
+                  indent: 24,
+                  extra:
+                      item.accountId == null ||
+                          item.accountId == collection.accountId
+                      ? null
+                      : accountName[item.accountId],
+                  onToggle: () => onToggle(item),
+                  onTap: () => onEdit(item),
+                ),
             Align(
               alignment: Alignment.centerLeft,
               child: Padding(
                 padding: const EdgeInsets.only(left: 24),
                 child: TextButton.icon(
                   key: ValueKey('add-to-${collection.id}'),
-                  onPressed: onAdd,
+                  onPressed: () => onAddSub(collection),
                   icon: const Icon(Icons.add),
                   label: Text('Add to ${collection.name}'),
                 ),
@@ -1469,8 +1628,9 @@ class _LeftToPayBar extends StatelessWidget {
   /// The account shown, or null for the whole month.
   final String? scope;
 
-  /// The expenses (no collections with sub-expenses) in what's shown.
-  final List<BudgetItem> leaves;
+  /// What counts in what's shown: expenses with nothing under them, and
+  /// what open lines have left.
+  final List<Leaf> leaves;
 
   /// Charged only applies to credit cards.
   final bool showCharged;
@@ -1494,8 +1654,8 @@ class _LeftToPayBar extends StatelessWidget {
     bool isShown(Set<ItemStatus> set) =>
         set.length == shown.length && set.containsAll(shown);
     final matching = [
-      for (final i in leaves)
-        if (shown.contains(i.status)) i,
+      for (final l in leaves)
+        if (shown.contains(l.status)) l,
     ];
     final filtering = searching || !isShown(ItemStatus.values.toSet());
     final chips = [
@@ -1506,7 +1666,7 @@ class _LeftToPayBar extends StatelessWidget {
             child: ChoiceChip(
               key: Key('filter-$key'),
               label: Text(
-                '$label ${leaves.where((i) => set.contains(i.status)).length}',
+                '$label ${leaves.where((l) => set.contains(l.status)).length}',
               ),
               selected: isShown(set),
               onSelected: (_) => onOnly(set),
@@ -1554,7 +1714,7 @@ class _LeftToPayBar extends StatelessWidget {
                       child: filtering && showFilter
                           ? Text(
                               '${matching.length} shown · '
-                              '${formatPeso(matching.fold(0, (s, i) => s + i.amountCents))}',
+                              '${formatPeso(matching.fold(0, (s, l) => s + l.cents))}',
                               key: const Key('filter-summary'),
                               textAlign: TextAlign.end,
                               style: theme.textTheme.bodySmall,
