@@ -169,8 +169,20 @@ void main() {
 
     testWidgets('fits a phone', (tester) async {
       await pumpApp(tester, db, size: const Size(360, 2400));
+      await tester.ensureVisible(find.byKey(const Key('filter-unpaid')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('filter-unpaid')));
       await tester.pumpAndSettle(); // opens the collapsed cards
+      await tester.scrollUntilVisible(
+        row('Electric'),
+        300,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('budget-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       await tester.ensureVisible(row('Electric'));
       await tester.pumpAndSettle();
       await tester.longPress(row('Electric'));

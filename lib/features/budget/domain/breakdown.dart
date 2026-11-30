@@ -3,27 +3,27 @@ import 'budget_calculator.dart';
 import 'item_tree.dart';
 
 /// Where the money of a month, an account or the collections stands:
-/// [budgetCents] is split into [paidCents] and [remainingCents]; of what
-/// remains, [allottedCents] is already set aside and [chargedCents] waits
-/// on a card bill.
+/// [budgetCents] = [paidCents] + [allottedCents] (set aside, not paid yet)
+/// + [remainingCents] (no money set aside yet: planned, or charged to a
+/// card).
 class Breakdown {
   const Breakdown({
     required this.paidCents,
-    required this.remainingCents,
+    required this.unpaidCents,
     required this.plannedCents,
     required this.chargedCents,
   });
 
   factory Breakdown.ofMonth(MonthTotals t) => Breakdown(
     paidCents: t.paidCents,
-    remainingCents: t.remainingCents,
+    unpaidCents: t.remainingCents,
     plannedCents: t.plannedCents,
     chargedCents: t.chargedCents,
   );
 
   factory Breakdown.ofAccount(AccountTotals? t) => Breakdown(
     paidCents: t?.paidCents ?? 0,
-    remainingCents: t?.remainingCents ?? 0,
+    unpaidCents: t?.remainingCents ?? 0,
     plannedCents: t?.plannedCents ?? 0,
     chargedCents: t?.chargedCents ?? 0,
   );
@@ -35,7 +35,7 @@ class Breakdown {
     final paid = sum(ItemStatus.paid);
     return Breakdown(
       paidCents: paid,
-      remainingCents: leaves.fold(0, (s, l) => s + l.cents) - paid,
+      unpaidCents: leaves.fold(0, (s, l) => s + l.cents) - paid,
       plannedCents: sum(ItemStatus.planned),
       chargedCents: sum(ItemStatus.charged),
     );
@@ -43,8 +43,8 @@ class Breakdown {
 
   final int paidCents;
 
-  /// Not paid yet, whatever the status ("Left to pay").
-  final int remainingCents;
+  /// Not paid yet, whatever the status.
+  final int unpaidCents;
 
   /// Still planned: the money isn't in the account yet.
   final int plannedCents;
@@ -53,8 +53,11 @@ class Breakdown {
   final int chargedCents;
 
   /// Everything budgeted (collection budgets not yet spent aren't counted).
-  int get budgetCents => paidCents + remainingCents;
+  int get budgetCents => paidCents + unpaidCents;
 
   /// Unpaid, with the money already set aside.
-  int get allottedCents => remainingCents - plannedCents - chargedCents;
+  int get allottedCents => unpaidCents - remainingCents;
+
+  /// No money set aside yet: budget less allotted and paid.
+  int get remainingCents => plannedCents + chargedCents;
 }

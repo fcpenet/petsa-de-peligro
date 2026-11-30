@@ -44,7 +44,7 @@ void main() {
     expect(find.text('₱6,000.00 charged, bill not paid yet'), findsOneWidget);
     // Still left to pay.
     expect(
-      tester.widget<Text>(find.byKey(const Key('stat-Left to pay'))).data,
+      tester.widget<Text>(find.byKey(const Key('stat-Remaining'))).data,
       '₱15,576.26',
     );
 

@@ -27,8 +27,9 @@ void main() {
     final b = Breakdown.ofLeaves(tree.leaves());
     expect(b.budgetCents, 1500);
     expect(b.paidCents, 800);
-    expect(b.remainingCents, 700);
+    expect(b.unpaidCents, 700);
     expect(b.allottedCents, 200);
+    expect(b.remainingCents, 500); // planned + charged
     expect(b.plannedCents, 100);
     expect(b.chargedCents, 400);
   });
@@ -49,7 +50,8 @@ void main() {
       ),
     );
     expect(b.budgetCents, 1000);
-    expect(b.remainingCents, 700);
+    expect(b.unpaidCents, 700);
     expect(b.allottedCents, 400);
+    expect(b.remainingCents, 300);
   });
 }

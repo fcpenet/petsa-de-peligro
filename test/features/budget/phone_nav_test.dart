@@ -39,7 +39,10 @@ void main() {
       await pumpApp(tester, db, size: phone);
       expect(card('UB'), findsOneWidget);
       expect(
-        find.descendant(of: card('UB'), matching: find.text('₱9,000.00 left')),
+        find.descendant(
+          of: card('UB'),
+          matching: find.text('₱9,000.00 remaining'),
+        ),
         findsOneWidget,
       );
       expect(item('UB Loan'), findsNothing);
@@ -85,7 +88,7 @@ void main() {
       await tester.pumpAndSettle();
       final sheet = find.byKey(const Key('jump-sheet'));
       expect(
-        find.descendant(of: sheet, matching: find.text('₱280.00 left')),
+        find.descendant(of: sheet, matching: find.text('₱280.00 remaining')),
         findsOneWidget,
       ); // BPI
       expect(find.byKey(const ValueKey('jump-income')), findsOneWidget);

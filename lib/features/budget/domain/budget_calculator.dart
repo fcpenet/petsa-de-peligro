@@ -30,6 +30,10 @@ class AccountTotals {
   /// Not paid yet (planned or allotted) — the per-account number from the
   /// sheet.
   int get remainingCents => allottedCents - paidCents;
+
+  /// Not paid and no money set aside yet (planned or charged): what still
+  /// needs money.
+  int get unallottedCents => plannedCents + chargedCents;
 }
 
 class ParentTotals {

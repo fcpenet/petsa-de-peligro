@@ -19,7 +19,7 @@ void main() {
 
   Finder item(String name) => find.byKey(ValueKey('item-${ids.items[name]}'));
   String? leftToPay(WidgetTester tester) =>
-      tester.widget<Text>(find.byKey(const Key('stat-Left to pay'))).data;
+      tester.widget<Text>(find.byKey(const Key('stat-Remaining'))).data;
   String path(router) =>
       router.routerDelegate.currentConfiguration.uri.toString();
 
@@ -68,7 +68,7 @@ void main() {
       expect(item('UB Loan'), findsOneWidget);
       expect(item('Pru'), findsOneWidget);
       expect(item('Rent'), findsNothing);
-      expect(find.text('Left to pay · UB'), findsOneWidget);
+      expect(find.text('Remaining · UB'), findsOneWidget);
       expect(leftToPay(tester), '₱9,000.00');
 
       await tester.tap(find.byKey(const Key('nav-budget')));
@@ -139,7 +139,7 @@ void main() {
   group('pinned left-to-pay bar', () {
     testWidgets('Unpaid shows only what is not paid yet', (tester) async {
       await pumpApp(tester, db);
-      expect(find.text('Unpaid 5'), findsOneWidget);
+      expect(find.text('Remaining 5'), findsOneWidget);
       await tester.tap(find.byKey(const Key('filter-unpaid')));
       await tester.pumpAndSettle();
       expect(item('Rent'), findsNothing);
@@ -174,7 +174,7 @@ void main() {
         db,
         location: '/budget/2026-11?account=${ids.accounts['UB']}',
       );
-      expect(find.text('Unpaid 2'), findsOneWidget);
+      expect(find.text('Remaining 2'), findsOneWidget);
       expect(find.text('Planned 2'), findsOneWidget);
       await closeApp(tester, db);
     });
@@ -184,7 +184,7 @@ void main() {
       await tester.drag(find.byType(ListView).first, const Offset(0, -1500));
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const Key('stat-Left to pay')).hitTestable(),
+        find.byKey(const Key('stat-Remaining')).hitTestable(),
         findsOneWidget,
       );
       await closeApp(tester, db);

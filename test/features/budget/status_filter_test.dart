@@ -113,10 +113,10 @@ void main() {
       expect(find.text('Planned 3'), findsOneWidget); // Electric, QR, sleeve
       expect(find.text('Allotted 2'), findsOneWidget);
       expect(find.text('Paid 4'), findsOneWidget);
-      expect(find.text('Unpaid 3'), findsOneWidget); // allotted left out
+      expect(find.text('Remaining 3'), findsOneWidget); // allotted left out
       expect(find.byKey(const Key('filter-summary')), findsNothing);
       final left = tester
-          .widget<Text>(find.byKey(const Key('stat-Left to pay')))
+          .widget<Text>(find.byKey(const Key('stat-Remaining')))
           .data;
 
       // Unpaid: planned and charged, not allotted or paid.
@@ -130,7 +130,7 @@ void main() {
       expect(find.byKey(ValueKey('collection-${ids.misc}')), findsOneWidget);
       expect(find.byKey(const Key('filter-summary')), findsOneWidget);
       expect(
-        tester.widget<Text>(find.byKey(const Key('stat-Left to pay'))).data,
+        tester.widget<Text>(find.byKey(const Key('stat-Remaining'))).data,
         left,
       );
 

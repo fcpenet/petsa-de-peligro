@@ -46,8 +46,8 @@ void main() {
     expect(inSection('UB', find.text('Planned')), findsNothing);
     expect(find.byKey(ValueKey('allot-${ids.accounts['UB']}')), findsNothing);
     expect(stat(tester, 'To allot'), '₱6,576.26');
-    // Still to pay.
-    expect(stat(tester, 'Left to pay'), '₱15,576.26');
+    // Set aside now, so no longer remaining.
+    expect(stat(tester, 'Remaining'), '₱6,576.26');
     await closeApp(tester, db);
   });
 

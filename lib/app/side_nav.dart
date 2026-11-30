@@ -155,20 +155,19 @@ AccountLeft accountLeftFor(List<BudgetItem> items) {
   var unpaid = 0;
   for (final id in loose) {
     // A collection with nothing in it yet is owed in full.
-    if (!tree.hasChildren(id) && tree.byId[id]!.status != ItemStatus.paid) {
+    if (!tree.hasChildren(id) && tree.byId[id]!.status == ItemStatus.planned) {
       unpaid += tree.byId[id]!.amountCents;
     }
   }
   for (final leaf in tree.leaves()) {
-    if (leaf.status != ItemStatus.paid &&
-        loose.contains(tree.rootOf(leaf.item).id)) {
+    if (leaf.isUnallotted && loose.contains(tree.rootOf(leaf.item).id)) {
       unpaid += leaf.cents;
     }
   }
   return AccountLeft(
     byAccount: {
       for (final MapEntry(:key, :value) in totals.byAccount.entries)
-        ?key: value.remainingCents,
+        ?key: value.unallottedCents,
     },
     collectionsLeft: loose.isEmpty ? null : unpaid,
   );

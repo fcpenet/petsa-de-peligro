@@ -30,14 +30,14 @@ void main() {
     await pumpApp(tester, db);
 
     expect(find.text('November 2026'), findsOneWidget);
-    expect(statText(tester, 'Left to pay'), '₱15,576.26');
+    expect(statText(tester, 'Remaining'), '₱15,576.26');
     expect(statText(tester, 'Expected income'), '₱242,122.23');
     expect(statText(tester, 'Unbudgeted'), '₱188,642.23');
     for (final name in ['UB', 'RCBC Card', 'BPI', 'JCB', 'Misc', 'Income']) {
       expect(find.text(name), findsWidgets, reason: name);
     }
     expect(find.text('Electric'), findsOneWidget);
-    expect(find.text('₱9,000.00 left'), findsOneWidget); // UB
+    expect(find.text('₱9,000.00 remaining'), findsOneWidget); // UB
     // Misc is a collection inside Cash, with its sub-expenses below it.
     final cash = find.byKey(
       ValueKey('account-section-${ids.accounts['Cash']}'),
@@ -51,7 +51,7 @@ void main() {
     expect(find.text('₱845.26 of ₱2,200.00 · 1/2 paid'), findsOneWidget);
     // dental pliers shows its own account; sleeve uses Misc's (Cash).
     expect(find.textContaining('JCB · Paid'), findsOneWidget);
-    expect(find.text('₱296.26 left'), findsOneWidget); // Cash: just sleeve
+    expect(find.text('₱296.26 remaining'), findsOneWidget); // Cash: just sleeve
     // No separate group sections any more.
     expect(find.byKey(ValueKey('group-section-${ids.misc}')), findsNothing);
     await closeApp(tester, db);
@@ -64,7 +64,7 @@ void main() {
 
     final qr = await repo.item(ids.items['QR']!);
     expect(qr.status, ItemStatus.paid);
-    expect(statText(tester, 'Left to pay'), '₱15,296.26');
+    expect(statText(tester, 'Remaining'), '₱15,296.26');
     await closeApp(tester, db);
   });
 
@@ -166,7 +166,7 @@ void main() {
       expect(added.parentId, ids.misc);
       // "Same as Misc": counts toward Cash.
       expect(added.accountId, isNull);
-      expect(find.text('₱368.54 left'), findsOneWidget); // 296.26 + 72.28
+      expect(find.text('₱368.54 remaining'), findsOneWidget); // 296.26 + 72.28
       await closeApp(tester, db);
     });
 
@@ -292,7 +292,7 @@ void main() {
       expect(find.byKey(const ValueKey('account-section-none')), findsNothing);
       // The empty budget is set aside, but isn't "left to pay" anywhere.
       expect(statText(tester, 'Expenses'), '₱56,480.00');
-      expect(statText(tester, 'Left to pay'), '₱15,576.26');
+      expect(statText(tester, 'Remaining'), '₱15,576.26');
 
       // Its sub-expenses must say what paid for them.
       await tester.tap(find.byKey(ValueKey('add-to-${gifts.id}')));

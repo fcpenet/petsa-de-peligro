@@ -21,6 +21,11 @@ class Leaf {
 
   /// The unspent part of an open line, not a real expense.
   final bool isRest;
+
+  /// Not paid and no money set aside for it yet: planned, or charged to a
+  /// card whose bill isn't covered.
+  bool get isUnallotted =>
+      status == ItemStatus.planned || status == ItemStatus.charged;
 }
 
 /// The month's expenses as a tree, at most three levels deep:

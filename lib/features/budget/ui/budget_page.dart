@@ -558,7 +558,7 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
       ),
     );
 
-    // The pinned bar: what's left to pay in what's shown, and quick
+    // The pinned bar: what still needs money in what's shown, and quick
     // filters for what isn't paid yet or is only charged.
     bool inLoose(Leaf l) =>
         looseCollections.any((c) => c.id == tree.rootOf(l.item).id);
@@ -572,10 +572,10 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
     ];
     final remainingIn = {
       for (final a in shownAccounts)
-        a.id: totals.byAccount[a.id]?.remainingCents ?? 0,
+        a.id: totals.byAccount[a.id]?.unallottedCents ?? 0,
     };
     String leftText(int cents) =>
-        cents == 0 ? 'All paid' : '${formatPeso(cents)} left';
+        cents == 0 ? 'Nothing remaining' : '${formatPeso(cents)} remaining';
     final unfocused = focusAccount == null && !focusCollections && !focusIncome;
     final jumpEntries = [
       for (final a in shownAccounts)
@@ -593,7 +593,7 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
           'Collections',
           leftText(
             leaves
-                .where((l) => inLoose(l) && l.status != ItemStatus.paid)
+                .where((l) => inLoose(l) && l.isUnallotted)
                 .fold(0, (s, l) => s + l.cents),
           ),
         ),
@@ -1069,7 +1069,7 @@ class _SelectionBar extends StatelessWidget {
   }
 }
 
-/// Budget, allotted and paid under "Left to pay", over a thin bar that
+/// Budget, allotted and paid under "Remaining", over a thin bar that
 /// splits the budget by status.
 class _BreakdownRow extends StatelessWidget {
   const _BreakdownRow(this.breakdown);
@@ -1130,10 +1130,9 @@ class _BreakdownRow extends StatelessWidget {
       padding: const EdgeInsets.only(top: 6),
       child: Tooltip(
         message:
-            'Budget = paid + left to pay. Allotted is the part of left to '
-            'pay already set aside'
-            '${b.chargedCents > 0 ? '; ${formatPeso(b.chargedCents)} is charged to cards' : ''}'
-            '; ${formatPeso(b.plannedCents)} is still planned.',
+            'Remaining = budget − allotted − paid: expenses with no money '
+            'set aside yet (${formatPeso(b.plannedCents)} planned'
+            '${b.chargedCents > 0 ? ', ${formatPeso(b.chargedCents)} charged to cards' : ''}).',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1426,12 +1425,17 @@ class _AccountSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final account = this.account;
     final unpaidLeaves = leaves.where((l) => l.status != ItemStatus.paid);
-    final remaining = collectionsCard
+    final unallottedLeaves = leaves.where((l) => l.isUnallotted);
+    final unpaid = collectionsCard
         ? unpaidLeaves.fold(0, (s, l) => s + l.cents)
         : totals.byAccount[account?.id]?.remainingCents ?? 0;
-    // Unpaid here that's charged to this account; the rest of `remaining`
-    // comes from sub-expenses in other accounts' collections.
-    final own = unpaidLeaves
+    // With no money set aside yet.
+    final remaining = collectionsCard
+        ? unallottedLeaves.fold(0, (s, l) => s + l.cents)
+        : totals.byAccount[account?.id]?.unallottedCents ?? 0;
+    // Remaining here that's charged to this account; the rest of
+    // `remaining` comes from sub-expenses in other accounts' collections.
+    final own = unallottedLeaves
         .where((l) => l.accountId == null || l.accountId == account?.id)
         .fold(0, (s, l) => s + l.cents);
     final fromOthers = remaining - own;
@@ -1464,9 +1468,11 @@ class _AccountSection extends StatelessWidget {
                           ? '${formatPeso(b)} unused'
                           : '${formatPeso(-b)} over',
                   ].join(' · ').emptyAsNull,
-            trailing: remaining == 0
+            trailing: unpaid == 0
                 ? 'All paid'
-                : '${formatPeso(remaining)} left',
+                : remaining == 0
+                ? 'All set aside'
+                : '${formatPeso(remaining)} remaining',
             expanded: expanded,
             onTap: onHeaderTap,
           ),
@@ -1699,7 +1705,7 @@ class _CollectionBlock extends StatelessWidget {
 }
 
 /// Planned / Allotted / Paid chips that narrow the list.
-/// Pinned under the app bar: what's left to pay, and a filter that shows
+/// Pinned under the app bar: what still needs money, and a filter that shows
 /// only the expenses with one status (or Unpaid: planned and charged).
 class _LeftToPayBar extends StatelessWidget {
   const _LeftToPayBar({
@@ -1735,6 +1741,7 @@ class _LeftToPayBar extends StatelessWidget {
   /// Budget, allotted, paid and remaining for what's shown.
   final Breakdown breakdown;
 
+  /// No money set aside yet (see [Breakdown.remainingCents]).
   int get leftCents => breakdown.remainingCents;
 
   /// The account shown, or null for the whole month.
@@ -1753,7 +1760,7 @@ class _LeftToPayBar extends StatelessWidget {
     ('all', 'All', ItemStatus.values.toSet()),
     // Not paid and no money set aside: allotted expenses are covered, so
     // they're left out.
-    ('unpaid', 'Unpaid', {ItemStatus.planned, ItemStatus.charged}),
+    ('unpaid', 'Remaining', {ItemStatus.planned, ItemStatus.charged}),
     ('planned', 'Planned', {ItemStatus.planned}),
     ('allotted', 'Allotted', {ItemStatus.allotted}),
     ('charged', 'Charged', {ItemStatus.charged}),
@@ -1806,14 +1813,12 @@ class _LeftToPayBar extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          scope == null
-                              ? 'Left to pay'
-                              : 'Left to pay · $scope',
+                          scope == null ? 'Remaining' : 'Remaining · $scope',
                           style: theme.textTheme.labelMedium,
                         ),
                         Text(
                           formatPeso(leftCents),
-                          key: const Key('stat-Left to pay'),
+                          key: const Key('stat-Remaining'),
                           style: theme.textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w600,
                             fontFeatures: const [FontFeature.tabularFigures()],

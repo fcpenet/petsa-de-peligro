@@ -19,7 +19,7 @@ void main() {
   String? text(WidgetTester tester, String key) =>
       tester.widget<Text>(find.byKey(Key(key))).data;
 
-  testWidgets('the month shows budget, allotted, paid and left to pay', (
+  testWidgets('the month shows budget, allotted, paid and remaining', (
     tester,
   ) async {
     await BudgetRepository(db)
@@ -29,7 +29,7 @@ void main() {
     expect(text(tester, 'breakdown-budget'), '₱52,125.26');
     expect(text(tester, 'breakdown-allotted'), '₱2,000.00');
     expect(text(tester, 'breakdown-paid'), '₱36,549.00');
-    expect(text(tester, 'stat-Left to pay'), '₱15,576.26');
+    expect(text(tester, 'stat-Remaining'), '₱13,576.26');
     await closeApp(tester, db);
   });
 
@@ -42,7 +42,7 @@ void main() {
     expect(text(tester, 'breakdown-budget'), '₱9,000.00');
     expect(text(tester, 'breakdown-allotted'), '₱2,000.00');
     expect(text(tester, 'breakdown-paid'), '₱0.00');
-    expect(text(tester, 'stat-Left to pay'), '₱9,000.00');
+    expect(text(tester, 'stat-Remaining'), '₱7,000.00');
     await closeApp(tester, db);
   });
 

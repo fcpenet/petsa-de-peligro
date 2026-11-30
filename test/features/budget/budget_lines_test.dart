@@ -35,7 +35,7 @@ void main() {
   });
 
   String? leftToPay(WidgetTester tester) =>
-      tester.widget<Text>(find.byKey(const Key('stat-Left to pay'))).data;
+      tester.widget<Text>(find.byKey(const Key('stat-Remaining'))).data;
   Future<List<BudgetItem>> purchases() async => [
     for (final i in await repo.itemsFor(ids.monthId))
       if (i.parentId == milk) i,
