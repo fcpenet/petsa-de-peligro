@@ -229,6 +229,15 @@ class BudgetAccountsNav extends ConsumerWidget {
             trailing: amount(left.collectionsLeft),
             onTap: () => onSelect(collectionsFilter),
           ),
+        _NavTile(
+          key: const Key('nav-account-$incomeFilter'),
+          indent: 16,
+          icon: Icons.savings_outlined,
+          label: 'Income',
+          selected: selected == incomeFilter,
+          trailing: const SizedBox.shrink(),
+          onTap: () => onSelect(incomeFilter),
+        ),
         const SizedBox(height: 8),
       ],
     );
@@ -237,6 +246,9 @@ class BudgetAccountsNav extends ConsumerWidget {
 
 /// The Budget page's `account` value for the account-less collections card.
 const collectionsFilter = 'collections';
+
+/// The Budget page's `account` value for showing only the income.
+const incomeFilter = 'income';
 
 /// The Budget page for [yearMonth], optionally showing one account.
 String budgetLocation(String yearMonth, [String? account]) => account == null

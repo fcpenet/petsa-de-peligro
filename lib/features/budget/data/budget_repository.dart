@@ -493,6 +493,23 @@ class BudgetRepository {
     });
   }
 
+  /// Sets [status] on each of [ids], as [setStatus] would one by one, and
+  /// returns how many changed. Charged only applies to card expenses that
+  /// aren't collections; the rest are skipped.
+  Future<int> setStatusMany(Iterable<String> ids, ItemStatus status) async {
+    final now = _now();
+    var changed = 0;
+    for (final id in ids) {
+      try {
+        await setStatus(id, status, paidAt: now);
+        changed++;
+      } on BudgetException {
+        if (status != ItemStatus.charged) rethrow;
+      }
+    }
+    return changed;
+  }
+
   Future<bool> _isCard(String? accountId) async {
     if (accountId == null) return false;
     final account = await (_db.select(
@@ -597,6 +614,22 @@ class BudgetRepository {
   }
 
   /// Soft-deletes an item. Deleting a parent also deletes its sub-expenses.
+  /// Deletes each of [ids] (a collection takes its sub-expenses with it)
+  /// and returns how many were deleted. Ids already gone are skipped.
+  Future<int> deleteItems(Iterable<String> ids) async {
+    var deleted = 0;
+    for (final id in ids) {
+      final exists =
+          await (_db.select(_db.items)
+                ..where((i) => i.id.equals(id) & i.deletedAt.isNull()))
+              .getSingleOrNull();
+      if (exists == null) continue;
+      await deleteItem(id);
+      deleted++;
+    }
+    return deleted;
+  }
+
   Future<void> deleteItem(String id) async {
     final now = _now();
     final family = await _family(id);

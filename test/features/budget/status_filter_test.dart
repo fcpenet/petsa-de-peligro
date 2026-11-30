@@ -62,6 +62,28 @@ void main() {
       expect(f.matches(items[2]), isFalse);
     });
 
+    test('a query matches names, ignoring case and spaces', () {
+      final f = StatusFilter(items, ItemStatus.values.toSet(), query: ' RE ');
+      expect(f.isActive, isTrue);
+      expect(f.isSearching, isTrue);
+      expect(f.matches(items[0]), isTrue); // rent
+      expect(f.matches(items[1]), isFalse); // loan
+      expect(f.matches(items[2]), isFalse); // misc: no sub-expense matches
+    });
+
+    test('a collection name matching shows all its sub-expenses', () {
+      final f = StatusFilter(items, ItemStatus.values.toSet(), query: 'mis');
+      expect(f.matches(items[2]), isTrue);
+      expect(f.childrenOf('misc').map((c) => c.id), ['a', 'b']);
+      expect(f.matchesQuery(items[3]), isTrue); // a, via misc
+    });
+
+    test('a query and statuses both apply', () {
+      final f = StatusFilter(items, {ItemStatus.planned}, query: 'misc');
+      expect(f.childrenOf('misc').map((c) => c.id), ['b']);
+      expect(f.matches(items[0]), isFalse);
+    });
+
     test('counts expenses, not collections', () {
       expect(StatusFilter.counts(items), {
         ItemStatus.planned: 2, // loan, b

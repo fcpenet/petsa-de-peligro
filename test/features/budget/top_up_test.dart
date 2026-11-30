@@ -304,14 +304,13 @@ void main() {
 
     testWidgets('top-ups work on a phone', (tester) async {
       await pumpApp(tester, db, size: phone);
-      await tester.scrollUntilVisible(
-        find.byKey(ValueKey('top-up-${ids.salary}')),
-        400,
-        // The page also has a sideways row of account chips.
-        scrollable: find.byWidgetPredicate(
-          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-        ),
-      );
+      // Income starts collapsed on a phone: jump to it.
+      await tester.tap(find.byKey(const Key('budget-jump')));
+      await tester.pumpAndSettle();
+      final income = find.byKey(const ValueKey('jump-income'));
+      await tester.ensureVisible(income);
+      await tester.pumpAndSettle();
+      await tester.tap(income);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(ValueKey('top-up-${ids.salary}')));
       await tester.pumpAndSettle();

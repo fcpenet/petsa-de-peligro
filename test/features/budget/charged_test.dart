@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
 import 'package:petsa/features/budget/data/budget_repository.dart';
+import 'package:petsa/features/budget/ui/status_button.dart';
 import 'package:petsa/features/summary/domain/account_summary.dart';
 
 import '../../helpers/app_harness.dart';
@@ -24,17 +25,17 @@ void main() {
     rcbc = ids.accounts['RCBC Card']!;
   });
 
-  Checkbox box(WidgetTester tester, String id) =>
-      tester.widget<Checkbox>(find.byKey(ValueKey('paid-$id')));
+  ItemStatus shown(WidgetTester tester, String id) =>
+      tester.widget<StatusButton>(find.byKey(ValueKey('paid-$id'))).status;
 
   testWidgets('a card expense goes charged, then paid', (tester) async {
     await pumpApp(tester, db);
-    expect(box(tester, electric).value, isFalse);
+    expect(shown(tester, electric), ItemStatus.planned);
 
     await tester.tap(find.byKey(ValueKey('paid-$electric')));
     await tester.pumpAndSettle();
     expect((await repo.item(electric)).status, ItemStatus.charged);
-    expect(box(tester, electric).value, isNull); // dash
+    expect(shown(tester, electric), ItemStatus.charged);
     expect(find.textContaining('Charged '), findsWidgets);
     expect(
       tester.widget<Text>(find.byKey(const Key('stat-Card bills'))).data,
@@ -50,7 +51,7 @@ void main() {
     await tester.tap(find.byKey(ValueKey('paid-$electric')));
     await tester.pumpAndSettle();
     expect((await repo.item(electric)).status, ItemStatus.paid);
-    expect(box(tester, electric).value, isTrue);
+    expect(shown(tester, electric), ItemStatus.paid);
     expect(find.byKey(const Key('stat-Card bills')), findsNothing);
 
     // Unticking a paid card expense leaves it charged.

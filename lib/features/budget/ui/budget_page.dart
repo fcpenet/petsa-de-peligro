@@ -16,16 +16,18 @@ import '../domain/status_filter.dart';
 import '../domain/status_planner.dart';
 import 'item_form.dart';
 import 'simple_forms.dart';
+import 'status_button.dart';
 
 /// The month as a list: totals, one section per account (collections inside
 /// their account), income. With an account selected, just that account.
-/// Route: `/budget/:yearMonth[?account=<id>|collections]`.
+/// Route: `/budget/:yearMonth[?account=<id>|collections|income]`.
 class BudgetPage extends ConsumerWidget {
   const BudgetPage({super.key, required this.yearMonth, this.accountId});
 
   final String yearMonth;
 
-  /// Show only this account (or [collectionsFilter]); null = everything.
+  /// Show only this account (or [collectionsFilter] / [incomeFilter]);
+  /// null = everything.
   final String? accountId;
 
   @override
@@ -62,6 +64,72 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
   /// Rebalance suggestions hidden with "Not now", until they change.
   String? _dismissedMoves;
 
+  /// On a phone, cards start collapsed to their header; these are the ones
+  /// opened (account id, or 'collections', 'none', 'transfers', 'income').
+  final Set<String> _open = {};
+  final Map<String, GlobalKey> _sectionKeys = {};
+  GlobalKey _sectionKey(String id) =>
+      _sectionKeys.putIfAbsent(id, () => GlobalKey());
+
+  bool _searching = false;
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _toggleOpen(String id) =>
+      setState(() => _open.contains(id) ? _open.remove(id) : _open.add(id));
+
+  /// Opens the card [id] and scrolls to it.
+  void _jumpTo(String id) {
+    setState(() => _open.add(id));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _sectionKey(id).currentContext;
+      if (target == null || !target.mounted) return;
+      Scrollable.ensureVisible(
+        target,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  Future<void> _showJumpSheet(List<_JumpEntry> entries) async {
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+      ),
+      builder: (context) => SafeArea(
+        child: ListView(
+          key: const Key('jump-sheet'),
+          shrinkWrap: true,
+          children: [
+            for (final e in entries)
+              ListTile(
+                key: ValueKey('jump-${e.id}'),
+                leading: Icon(e.icon),
+                title: Text(e.label),
+                trailing: Text(e.trailing),
+                onTap: () => Navigator.pop(context, e.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (id != null && mounted) _jumpTo(id);
+  }
+
+  void _setSearching(bool on) => setState(() {
+    _searching = on;
+    if (!on) _search.clear();
+  });
+
   String get _monthId => widget.month.id;
   BudgetRepository get _repo => ref.read(budgetRepositoryProvider);
 
@@ -72,21 +140,94 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// Checkbox tap. Card expenses go empty → charged → paid (unticking a
-  /// paid one leaves it charged); everything else toggles paid / allotted.
-  void _toggle(BudgetItem item, List<BudgetItem> items, Set<String> cards) {
+  /// Whether [item] is a card expense (so it can be charged).
+  static bool _onCard(
+    BudgetItem item,
+    List<BudgetItem> items,
+    Set<String> cards,
+  ) {
     final account =
         item.accountId ??
         items.where((i) => i.id == item.parentId).firstOrNull?.accountId;
-    final onCard =
-        cards.contains(account) &&
+    return cards.contains(account) &&
         !item.isCollection &&
         !items.any((i) => i.parentId == item.id);
-    final status = switch (item.status) {
+  }
+
+  /// Where a tap on the status button takes [item]. Card expenses go
+  /// planned → charged → paid (undoing paid leaves it charged); everything
+  /// else toggles paid / allotted.
+  static ItemStatus _nextStatus(
+    BudgetItem item,
+    List<BudgetItem> items,
+    Set<String> cards,
+  ) {
+    final onCard = _onCard(item, items, cards);
+    return switch (item.status) {
       ItemStatus.paid => onCard ? ItemStatus.charged : ItemStatus.allotted,
       ItemStatus.charged => ItemStatus.paid,
       _ => onCard ? ItemStatus.charged : ItemStatus.paid,
     };
+  }
+
+  /// Expenses picked with a long press, for changing many at once.
+  final Set<String> _selected = {};
+
+  void _toggleSelected(BudgetItem item) => setState(
+    () => _selected.contains(item.id)
+        ? _selected.remove(item.id)
+        : _selected.add(item.id),
+  );
+
+  Future<void> _setSelectedStatus(ItemStatus status) async {
+    final ids = _selected.toList();
+    setState(_selected.clear);
+    try {
+      final n = await _repo.setStatusMany(ids, status);
+      final skipped = ids.length - n;
+      _toast(
+        'Marked $n as ${statusLabels[status]!.toLowerCase()}'
+        '${skipped > 0 ? ' · $skipped not on a card' : ''}',
+      );
+    } catch (e) {
+      _toast('Could not save: $e');
+    }
+  }
+
+  Future<void> _deleteSelected() async {
+    final ids = _selected.toList();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          'Delete ${ids.length} expense${ids.length == 1 ? '' : 's'}?',
+        ),
+        content: const Text('Collections are deleted with their sub-expenses.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm-delete-selected'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(_selected.clear);
+    try {
+      final n = await _repo.deleteItems(ids);
+      _toast('Deleted $n expense${n == 1 ? '' : 's'}');
+    } catch (e) {
+      _toast('Could not delete: $e');
+    }
+  }
+
+  void _toggle(BudgetItem item, List<BudgetItem> items, Set<String> cards) {
+    final status = _nextStatus(item, items, cards);
     final now = DateTime.now();
     final patches = planStatusChange(
       ItemFamily(items),
@@ -169,47 +310,79 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
       );
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: MonthSwitcher(
-          yearMonth: widget.month.yearMonth,
-          onChanged: (ym) => context.go(budgetLocation(ym, widget.accountId)),
-        ),
-        centerTitle: true,
-        actions: [
-          TemplatesMenu(month: widget.month, onMessage: _toast),
-          PopupMenuButton<String>(
-            key: const Key('add-menu'),
-            tooltip: 'Add',
-            icon: const Icon(Icons.add_circle_outline),
-            onSelected: (v) => switch (v) {
-              'income' => showIncomeForm(context, monthId: _monthId),
-              'transfer' => showTransferForm(context, monthId: _monthId),
-              'account' => showAccountForm(context),
-              _ => null,
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'income', child: Text('Add income')),
-              PopupMenuItem(value: 'transfer', child: Text('Move money')),
-              PopupMenuItem(value: 'account', child: Text('Add account')),
-            ],
+    // Selected expenses that still exist.
+    final allItems = itemsAsync.value ?? const <BudgetItem>[];
+    final selected = [
+      for (final i in allItems)
+        if (_selected.contains(i.id)) _overrides[i.id] ?? i,
+    ];
+    final cards = {
+      for (final a in accountsAsync.value ?? const <Account>[])
+        if (a.type == AccountType.creditCard) a.id,
+    };
+
+    return PopScope(
+      canPop: selected.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(_selected.clear);
+      },
+      child: Scaffold(
+        bottomNavigationBar: selected.isEmpty
+            ? null
+            : _SelectionBar(
+                count: selected.length,
+                totalCents: selected.fold(0, (s, i) => s + i.amountCents),
+                canCharge: selected.any((i) => _onCard(i, allItems, cards)),
+                onStatus: _setSelectedStatus,
+                onDelete: _deleteSelected,
+                onClose: () => setState(_selected.clear),
+              ),
+        appBar: AppBar(
+          title: MonthSwitcher(
+            yearMonth: widget.month.yearMonth,
+            onChanged: (ym) => context.go(budgetLocation(ym, widget.accountId)),
           ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        key: const Key('add-expense'),
-        onPressed: () => showItemForm(
-          context,
-          monthId: _monthId,
-          accountId:
-              accountsAsync.value?.any((a) => a.id == widget.accountId) ?? false
-              ? widget.accountId
-              : null,
+          centerTitle: true,
+          actions: [
+            TemplatesMenu(month: widget.month, onMessage: _toast),
+            PopupMenuButton<String>(
+              key: const Key('add-menu'),
+              tooltip: 'Add',
+              icon: const Icon(Icons.add_circle_outline),
+              onSelected: (v) => switch (v) {
+                'income' => showIncomeForm(context, monthId: _monthId),
+                'transfer' => showTransferForm(context, monthId: _monthId),
+                'account' => showAccountForm(context),
+                _ => null,
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'income', child: Text('Add income')),
+                PopupMenuItem(value: 'transfer', child: Text('Move money')),
+                PopupMenuItem(value: 'account', child: Text('Add account')),
+              ],
+            ),
+          ],
         ),
-        icon: const Icon(Icons.add),
-        label: const Text('Expense'),
+        floatingActionButton: selected.isNotEmpty
+            ? null
+            : FloatingActionButton.extended(
+                key: const Key('add-expense'),
+                onPressed: () => showItemForm(
+                  context,
+                  monthId: _monthId,
+                  accountId:
+                      accountsAsync.value?.any(
+                            (a) => a.id == widget.accountId,
+                          ) ??
+                          false
+                      ? widget.accountId
+                      : null,
+                ),
+                icon: const Icon(Icons.add),
+                label: const Text('Expense'),
+              ),
+        body: body,
       ),
-      body: body,
     );
   }
 
@@ -259,7 +432,22 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
         if (i.parentId == null && i.accountId == null && !i.isCollection) i,
     ];
 
-    final filter = StatusFilter(items, ref.watch(shownStatusesProvider));
+    final controls = _RowControls(
+      selected: _selected,
+      onSelect: _toggleSelected,
+      nextStatus: (i) => _nextStatus(i, items, cardIds),
+    );
+    final filter = StatusFilter(
+      items,
+      ref.watch(shownStatusesProvider),
+      query: _searching ? _search.text : '',
+    );
+    // Phones collapse cards to their header, except while filtering (so
+    // every match shows).
+    final collapsible = isNarrow(context) && !filter.isActive;
+    bool? expanded(String id) => collapsible ? _open.contains(id) : null;
+    Widget keyed(String id, Widget card) =>
+        KeyedSubtree(key: _sectionKey(id), child: card);
     List<BudgetItem> topLevel(Account? account, {bool collections = false}) => [
       for (final i
           in account == null
@@ -284,10 +472,22 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
             showSection(null, collections: true)) &&
         !(orphans.isNotEmpty && showSection(null));
 
-    Widget section(Account? account, {bool collections = false}) =>
+    String sectionId(Account? account, {bool collections = false}) =>
+        account?.id ?? (collections ? 'collections' : 'none');
+    Widget section(
+      Account? account, {
+      bool collections = false,
+      bool collapse = true,
+    }) {
+      final id = sectionId(account, collections: collections);
+      return keyed(
+        id,
         _AccountSection(
+          expanded: collapse ? expanded(id) : null,
+          onHeaderTap: () => _toggleOpen(id),
           account: account,
           collectionsCard: collections,
+          controls: controls,
           items: topLevel(account, collections: collections),
           childrenOf: visibleChildren,
           totals: totals,
@@ -321,20 +521,27 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
                     'expense${n == 1 ? '' : 's'}',
                   );
                 },
-        );
+        ),
+      );
+    }
 
     final focusAccount = shownAccounts
         .where((a) => a.id == widget.accountId)
         .firstOrNull;
     final focusCollections =
         widget.accountId == collectionsFilter && looseCollections.isNotEmpty;
+    final focusIncome = widget.accountId == incomeFilter;
     final chips = isNarrow(context) && (shownAccounts.isNotEmpty)
         ? _AccountChips(
             accounts: shownAccounts,
             hasCollections: looseCollections.isNotEmpty,
             selected:
                 focusAccount?.id ??
-                (focusCollections ? collectionsFilter : null),
+                (focusCollections
+                    ? collectionsFilter
+                    : focusIncome
+                    ? incomeFilter
+                    : null),
             onSelect: (id) =>
                 context.go(budgetLocation(widget.month.yearMonth, id)),
           )
@@ -352,6 +559,7 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
     final scopeLeaves = [
       for (final i in items)
         if ((childrenOf[i.id] ?? const []).isEmpty &&
+            filter.matchesQuery(i) &&
             (focusAccount != null
                 ? (i.accountId ??
                           items
@@ -363,7 +571,63 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
                       looseCollections.any((c) => c.id == i.parentId)))
           i,
     ];
+    final remainingIn = {
+      for (final a in shownAccounts)
+        a.id: totals.byAccount[a.id]?.remainingCents ?? 0,
+    };
+    String leftText(int cents) =>
+        cents == 0 ? 'All paid' : '${formatPeso(cents)} left';
+    final unfocused = focusAccount == null && !focusCollections && !focusIncome;
+    final jumpEntries = [
+      for (final a in shownAccounts)
+        if (showSection(a))
+          _JumpEntry(
+            a.id,
+            accountTypeIcons[a.type]!,
+            a.name,
+            leftText(remainingIn[a.id]!),
+          ),
+      if (looseCollections.isNotEmpty && showSection(null, collections: true))
+        _JumpEntry(
+          'collections',
+          Icons.folder_outlined,
+          'Collections',
+          leftText(
+            looseCollections
+                .expand(
+                  (c) => childrenOf[c.id]!.isEmpty ? [c] : childrenOf[c.id]!,
+                )
+                .where((i) => i.status != ItemStatus.paid)
+                .fold(0, (s, i) => s + i.amountCents),
+          ),
+        ),
+      if (orphans.isNotEmpty && showSection(null))
+        _JumpEntry('none', Icons.help_outline, 'No account', ''),
+      if (transfers.isNotEmpty)
+        _JumpEntry(
+          'transfers',
+          Icons.swap_horiz,
+          'Transfers',
+          formatPeso(transfers.fold(0, (s, t) => s + t.amountCents)),
+        ),
+      _JumpEntry(
+        'income',
+        Icons.savings_outlined,
+        'Income',
+        '${formatPeso(totals.receivedCents)} of '
+            '${formatPeso(totals.incomeCents)}',
+      ),
+    ];
     final pinned = _LeftToPayBar(
+      header: chips,
+      showFilter: !focusIncome,
+      searching: _searching,
+      searchController: _search,
+      onSearchChanged: (_) => setState(() {}),
+      onSearching: _setSearching,
+      onJump: isNarrow(context) && unfocused
+          ? () => _showJumpSheet(jumpEntries)
+          : null,
       leftCents: focusAccount != null
           ? totals.byAccount[focusAccount.id]?.remainingCents ?? 0
           : focusCollections
@@ -379,6 +643,33 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
       shown: filter.shown,
       onOnly: ref.read(shownStatusesProvider.notifier).only,
     );
+
+    Widget incomeSection({bool collapse = true}) => keyed(
+      'income',
+      _IncomeSection(
+        expanded: collapse && isNarrow(context)
+            ? _open.contains('income')
+            : null,
+        onHeaderTap: () => _toggleOpen('income'),
+        incomes: incomes,
+        totals: totals,
+        lastTopUp: {for (final t in topUps) t.incomeId: t.receivedAt},
+        onTopUp: (i) => showTopUpForm(context, income: i),
+        onEdit: (i) => showIncomeForm(context, monthId: _monthId, existing: i),
+        onAdd: () => showIncomeForm(context, monthId: _monthId),
+      ),
+    );
+
+    if (focusIncome) {
+      return _withPinned(
+        pinned,
+        ListView(
+          key: const Key('income-view'),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
+          children: [incomeSection(collapse: false)],
+        ),
+      );
+    }
 
     if (focusAccount != null || focusCollections) {
       final id = focusAccount?.id;
@@ -406,9 +697,12 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
           key: const Key('account-view'),
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
           children: [
-            ?chips,
             if (showMain)
-              section(focusAccount, collections: focusCollections)
+              section(
+                focusAccount,
+                collections: focusCollections,
+                collapse: false,
+              )
             else if (elsewhere.isEmpty)
               filterEmpty,
             if (elsewhere.isNotEmpty)
@@ -429,6 +723,7 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
                     for (final i in elsewhere)
                       _ItemRow(
                         item: i,
+                        controls: controls,
                         extra: 'In ${byId[i.parentId]?.name ?? '?'}',
                         paidFrom: accountName[i.paidFromAccountId],
                         onToggle: () => _toggle(i, items, cardIds),
@@ -456,9 +751,12 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
     return _withPinned(
       pinned,
       ListView(
+        key: const Key('budget-list'),
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
+        // Build every card so "Jump to" can scroll to any of them; a month
+        // is a few dozen rows.
+        scrollCacheExtent: const ScrollCacheExtent.pixels(20000),
         children: [
-          ?chips,
           if (items.isEmpty && incomes.isEmpty)
             EmptyMonthBanner(month: widget.month, onMessage: _toast),
           _SummaryCard(totals: totals),
@@ -501,21 +799,18 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
             section(null, collections: true),
           if (orphans.isNotEmpty && showSection(null)) section(null),
           if (transfers.isNotEmpty)
-            _TransfersSection(
-              transfers: transfers,
-              accountName: accountName,
-              onEdit: (t) =>
-                  showTransferForm(context, monthId: _monthId, existing: t),
+            keyed(
+              'transfers',
+              _TransfersSection(
+                expanded: expanded('transfers'),
+                onHeaderTap: () => _toggleOpen('transfers'),
+                transfers: transfers,
+                accountName: accountName,
+                onEdit: (t) =>
+                    showTransferForm(context, monthId: _monthId, existing: t),
+              ),
             ),
-          _IncomeSection(
-            incomes: incomes,
-            totals: totals,
-            lastTopUp: {for (final t in topUps) t.incomeId: t.receivedAt},
-            onTopUp: (i) => showTopUpForm(context, income: i),
-            onEdit: (i) =>
-                showIncomeForm(context, monthId: _monthId, existing: i),
-            onAdd: () => showIncomeForm(context, monthId: _monthId),
-          ),
+          incomeSection(),
         ],
       ),
     );
@@ -538,6 +833,121 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
 }
 
 // ------------------------------------------------------------------ pieces
+
+/// What every expense row needs for the status button and selecting.
+class _RowControls {
+  const _RowControls({
+    required this.selected,
+    required this.onSelect,
+    required this.nextStatus,
+  });
+
+  final Set<String> selected;
+  final ValueChanged<BudgetItem> onSelect;
+  final ItemStatus Function(BudgetItem) nextStatus;
+
+  bool get selecting => selected.isNotEmpty;
+
+  /// The status button, or a checkbox while picking expenses.
+  Widget leading(BudgetItem item, VoidCallback onToggle) => selecting
+      ? Checkbox(
+          key: ValueKey('select-${item.id}'),
+          value: selected.contains(item.id),
+          onChanged: (_) => onSelect(item),
+        )
+      : StatusButton(
+          key: ValueKey('paid-${item.id}'),
+          status: item.status,
+          next: nextStatus(item),
+          onPressed: onToggle,
+        );
+}
+
+/// Shown at the bottom while expenses are selected: what's picked, and
+/// what to do with all of them.
+class _SelectionBar extends StatelessWidget {
+  const _SelectionBar({
+    required this.count,
+    required this.totalCents,
+    required this.canCharge,
+    required this.onStatus,
+    required this.onDelete,
+    required this.onClose,
+  });
+
+  final int count;
+  final int totalCents;
+
+  /// Whether any selected expense is on a card.
+  final bool canCharge;
+  final ValueChanged<ItemStatus> onStatus;
+  final VoidCallback onDelete;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    Widget status(ItemStatus s) => IconButton(
+      key: Key('selected-${s.name}'),
+      tooltip: 'Mark ${statusLabels[s]!.toLowerCase()}',
+      onPressed: () => onStatus(s),
+      icon: Icon(statusIcons[s], color: statusColor(context, s)),
+    );
+    return BottomAppBar(
+      key: const Key('selection-bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(
+        children: [
+          IconButton(
+            key: const Key('selection-close'),
+            tooltip: 'Done selecting',
+            onPressed: onClose,
+            icon: const Icon(Icons.close),
+          ),
+          Expanded(
+            child: Text.rich(
+              key: const Key('selection-count'),
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '$count selected\n',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  TextSpan(
+                    text: formatPeso(totalCents),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          status(ItemStatus.paid),
+          if (canCharge) status(ItemStatus.charged),
+          status(ItemStatus.allotted),
+          status(ItemStatus.planned),
+          IconButton(
+            key: const Key('selected-delete'),
+            tooltip: 'Delete',
+            onPressed: onDelete,
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A card in the "Jump to" list.
+class _JumpEntry {
+  const _JumpEntry(this.id, this.icon, this.label, this.trailing);
+
+  final String id;
+  final IconData icon;
+  final String label;
+  final String trailing;
+}
 
 class _SummaryCard extends StatelessWidget {
   const _SummaryCard({required this.totals});
@@ -597,6 +1007,7 @@ class _SummaryCard extends StatelessWidget {
 class _ItemRow extends StatelessWidget {
   const _ItemRow({
     required this.item,
+    required this.controls,
     required this.onToggle,
     required this.onTap,
     this.extra,
@@ -608,6 +1019,7 @@ class _ItemRow extends StatelessWidget {
   final String? paidFrom;
 
   final BudgetItem item;
+  final _RowControls controls;
 
   /// Left padding, for sub-expenses.
   final double indent;
@@ -638,17 +1050,8 @@ class _ItemRow extends StatelessWidget {
     return ListTile(
       key: ValueKey('item-${item.id}'),
       contentPadding: EdgeInsets.only(left: 4 + indent, right: 16),
-      // A dash means charged to a card, bill not paid yet.
-      leading: Checkbox(
-        key: ValueKey('paid-${item.id}'),
-        tristate: true,
-        value: paid
-            ? true
-            : item.status == ItemStatus.charged
-            ? null
-            : false,
-        onChanged: (_) => onToggle(),
-      ),
+      selected: controls.selected.contains(item.id),
+      leading: controls.leading(item, onToggle),
       title: Text(
         item.name,
         style: paid
@@ -661,7 +1064,8 @@ class _ItemRow extends StatelessWidget {
         style: Theme.of(context).textTheme.bodyLarge
             ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
       ),
-      onTap: onTap,
+      onTap: controls.selecting ? () => controls.onSelect(item) : onTap,
+      onLongPress: () => controls.onSelect(item),
     );
   }
 }
@@ -672,6 +1076,8 @@ class _SectionHeader extends StatelessWidget {
     required this.trailing,
     this.subtitle,
     this.leading,
+    this.expanded,
+    this.onTap,
   });
 
   final String title;
@@ -679,11 +1085,41 @@ class _SectionHeader extends StatelessWidget {
   final String trailing;
   final Widget? leading;
 
+  /// Open or collapsed, for a card that can collapse; null = always open.
+  final bool? expanded;
+  final VoidCallback? onTap;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final text = Text(trailing, style: theme.textTheme.titleSmall);
+    final expanded = this.expanded;
     return ListTile(
       leading: leading,
+      onTap: expanded == null ? null : onTap,
+      trailing: expanded == null
+          ? text
+          // Long amounts wrap instead of crowding out the title.
+          : ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 170),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      trailing,
+                      textAlign: TextAlign.end,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    expanded ? Icons.expand_less : Icons.expand_more,
+                    semanticLabel: expanded ? 'Collapse' : 'Expand',
+                  ),
+                ],
+              ),
+            ),
       title: Text(
         title,
         style: theme.textTheme.titleMedium?.copyWith(
@@ -691,7 +1127,6 @@ class _SectionHeader extends StatelessWidget {
         ),
       ),
       subtitle: subtitle == null ? null : Text(subtitle!),
-      trailing: Text(trailing, style: theme.textTheme.titleSmall),
     );
   }
 }
@@ -700,8 +1135,11 @@ class _SectionHeader extends StatelessWidget {
 /// underneath. With a null [account] it lists expenses that have none.
 class _AccountSection extends StatelessWidget {
   const _AccountSection({
+    this.expanded,
+    this.onHeaderTap,
     required this.account,
     this.collectionsCard = false,
+    required this.controls,
     required this.items,
     required this.childrenOf,
     required this.totals,
@@ -714,10 +1152,15 @@ class _AccountSection extends StatelessWidget {
     this.onSettle,
   });
 
+  /// See [_SectionHeader.expanded].
+  final bool? expanded;
+  final VoidCallback? onHeaderTap;
+
   final Account? account;
 
   /// The card for collections that have no account.
   final bool collectionsCard;
+  final _RowControls controls;
 
   /// Top-level expenses in this account.
   final List<BudgetItem> items;
@@ -782,89 +1225,97 @@ class _AccountSection extends StatelessWidget {
             trailing: remaining == 0
                 ? 'All paid'
                 : '${formatPeso(remaining)} left',
+            expanded: expanded,
+            onTap: onHeaderTap,
           ),
-          if ((totals.byAccount[account?.id]?.plannedCents ?? 0)
-              case final toAllot
-              when toAllot > 0 && onAllot != null && !collectionsCard)
-            Padding(
-              padding: const EdgeInsets.only(left: 16, right: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${formatPeso(toAllot)} still to move into '
-                      '${account!.name}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                  FilledButton.tonalIcon(
-                    key: ValueKey('allot-${account.id}'),
-                    onPressed: onAllot,
-                    icon: const Icon(Icons.move_down, size: 18),
-                    label: const Text('Allot'),
-                  ),
-                ],
-              ),
-            ),
-          if ((totals.byAccount[account?.id]?.chargedCents ?? 0) case final bill
-              when bill > 0 && onSettle != null)
-            Padding(
-              padding: const EdgeInsets.only(left: 16, right: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${formatPeso(bill)} charged, bill not paid yet',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                  FilledButton.tonalIcon(
-                    key: ValueKey('settle-${account!.id}'),
-                    onPressed: onSettle,
-                    icon: const Icon(Icons.credit_score, size: 18),
-                    label: const Text('Pay bill'),
-                  ),
-                ],
-              ),
-            ),
-          for (final item in items)
-            if (childrenOf[item.id] case final children?)
-              _CollectionBlock(
-                collection: item,
-                children: children,
-                totals: totals.byParent[item.id],
-                accountName: accountName,
-                onToggle: onToggle,
-                onEdit: onEdit,
-                onAdd: () => onAddSub(item),
-              )
-            else
-              _ItemRow(
-                item: item,
-                paidFrom: accountName[item.paidFromAccountId],
-                onToggle: () => onToggle(item),
-                onTap: () => onEdit(item),
-              ),
-          if (onAdd != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                key: ValueKey('add-to-${account!.id}'),
-                onPressed: onAdd,
-                icon: const Icon(Icons.add),
-                label: Text('Add to ${account.name}'),
-              ),
-            ),
+          if (expanded != false) ..._body(context, account),
         ],
       ),
     );
   }
+
+  List<Widget> _body(BuildContext context, Account? account) => [
+    if ((totals.byAccount[account?.id]?.plannedCents ?? 0) case final toAllot
+        when toAllot > 0 && onAllot != null && !collectionsCard)
+      Padding(
+        padding: const EdgeInsets.only(left: 16, right: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${formatPeso(toAllot)} still to move into '
+                '${account!.name}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            FilledButton.tonalIcon(
+              key: ValueKey('allot-${account.id}'),
+              onPressed: onAllot,
+              icon: const Icon(Icons.move_down, size: 18),
+              label: const Text('Allot'),
+            ),
+          ],
+        ),
+      ),
+    if ((totals.byAccount[account?.id]?.chargedCents ?? 0) case final bill
+        when bill > 0 && onSettle != null)
+      Padding(
+        padding: const EdgeInsets.only(left: 16, right: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${formatPeso(bill)} charged, bill not paid yet',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            FilledButton.tonalIcon(
+              key: ValueKey('settle-${account!.id}'),
+              onPressed: onSettle,
+              icon: const Icon(Icons.credit_score, size: 18),
+              label: const Text('Pay bill'),
+            ),
+          ],
+        ),
+      ),
+    for (final item in items)
+      if (childrenOf[item.id] case final children?)
+        _CollectionBlock(
+          collection: item,
+          controls: controls,
+          children: children,
+          totals: totals.byParent[item.id],
+          accountName: accountName,
+          onToggle: onToggle,
+          onEdit: onEdit,
+          onAdd: () => onAddSub(item),
+        )
+      else
+        _ItemRow(
+          item: item,
+          controls: controls,
+          paidFrom: accountName[item.paidFromAccountId],
+          onToggle: () => onToggle(item),
+          onTap: () => onEdit(item),
+        ),
+    if (onAdd != null)
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          key: ValueKey('add-to-${account!.id}'),
+          onPressed: onAdd,
+          icon: const Icon(Icons.add),
+          label: Text('Add to ${account.name}'),
+        ),
+      ),
+  ];
 }
 
 /// A collection row (budget, used, paid count) and its sub-expenses.
 class _CollectionBlock extends StatelessWidget {
   const _CollectionBlock({
     required this.collection,
+    required this.controls,
     required this.children,
     required this.totals,
     required this.accountName,
@@ -874,6 +1325,7 @@ class _CollectionBlock extends StatelessWidget {
   });
 
   final BudgetItem collection;
+  final _RowControls controls;
   final List<BudgetItem> children;
   final ParentTotals? totals;
   final Map<String, String> accountName;
@@ -901,16 +1353,8 @@ class _CollectionBlock extends StatelessWidget {
             ListTile(
               key: ValueKey('item-${collection.id}'),
               contentPadding: const EdgeInsets.only(left: 0, right: 12),
-              leading: Checkbox(
-                key: ValueKey('paid-${collection.id}'),
-                tristate: true,
-                value: paid
-                    ? true
-                    : collection.status == ItemStatus.charged
-                    ? null
-                    : false,
-                onChanged: (_) => onToggle(collection),
-              ),
+              selected: controls.selected.contains(collection.id),
+              leading: controls.leading(collection, () => onToggle(collection)),
               title: Row(
                 children: [
                   Flexible(
@@ -948,11 +1392,15 @@ class _CollectionBlock extends StatelessWidget {
                   color: left < 0 ? theme.colorScheme.error : null,
                 ),
               ),
-              onTap: () => onEdit(collection),
+              onTap: controls.selecting
+                  ? () => controls.onSelect(collection)
+                  : () => onEdit(collection),
+              onLongPress: () => controls.onSelect(collection),
             ),
             for (final item in children)
               _ItemRow(
                 item: item,
+                controls: controls,
                 paidFrom: accountName[item.paidFromAccountId],
                 indent: 24,
                 extra:
@@ -987,6 +1435,13 @@ class _CollectionBlock extends StatelessWidget {
 /// only the expenses with one status (or Unpaid: planned and charged).
 class _LeftToPayBar extends StatelessWidget {
   const _LeftToPayBar({
+    this.header,
+    this.showFilter = true,
+    this.searching = false,
+    this.searchController,
+    this.onSearchChanged,
+    this.onSearching,
+    this.onJump,
     required this.leftCents,
     required this.scope,
     required this.leaves,
@@ -994,6 +1449,20 @@ class _LeftToPayBar extends StatelessWidget {
     required this.shown,
     required this.onOnly,
   });
+
+  /// Shown above everything (the account chips on a phone).
+  final Widget? header;
+
+  /// Status chips, search and "Jump to"; off for the income view.
+  final bool showFilter;
+
+  final bool searching;
+  final TextEditingController? searchController;
+  final ValueChanged<String>? onSearchChanged;
+  final ValueChanged<bool>? onSearching;
+
+  /// Opens the list of cards to jump to; null hides the button.
+  final VoidCallback? onJump;
 
   final int leftCents;
 
@@ -1028,7 +1497,7 @@ class _LeftToPayBar extends StatelessWidget {
       for (final i in leaves)
         if (shown.contains(i.status)) i,
     ];
-    final filtering = !isShown(ItemStatus.values.toSet());
+    final filtering = searching || !isShown(ItemStatus.values.toSet());
     final chips = [
       for (final (key, label, set) in options)
         if (key != 'charged' || showCharged)
@@ -1057,8 +1526,9 @@ class _LeftToPayBar extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                ?header,
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1079,18 +1549,62 @@ class _LeftToPayBar extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const Spacer(),
-                    if (filtering)
-                      Text(
-                        '${matching.length} shown · '
-                        '${formatPeso(matching.fold(0, (s, i) => s + i.amountCents))}',
-                        key: const Key('filter-summary'),
-                        style: theme.textTheme.bodySmall,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: filtering && showFilter
+                          ? Text(
+                              '${matching.length} shown · '
+                              '${formatPeso(matching.fold(0, (s, i) => s + i.amountCents))}',
+                              key: const Key('filter-summary'),
+                              textAlign: TextAlign.end,
+                              style: theme.textTheme.bodySmall,
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    if (showFilter && onSearching != null)
+                      IconButton(
+                        key: const Key('budget-search-toggle'),
+                        tooltip: searching ? 'Close search' : 'Search',
+                        isSelected: searching,
+                        onPressed: () => onSearching!(!searching),
+                        icon: const Icon(Icons.search),
+                      ),
+                    if (showFilter && onJump != null)
+                      IconButton(
+                        key: const Key('budget-jump'),
+                        tooltip: 'Jump to',
+                        onPressed: onJump,
+                        icon: const Icon(Icons.format_list_bulleted),
                       ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                if (isNarrow(context))
+                if (showFilter && searching)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: TextField(
+                      key: const Key('budget-search'),
+                      controller: searchController,
+                      autofocus: true,
+                      onChanged: onSearchChanged,
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: 'Search expenses',
+                        prefixIcon: const Icon(Icons.search),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          key: const Key('budget-search-close'),
+                          tooltip: 'Close search',
+                          onPressed: () => onSearching!(false),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (showFilter) const SizedBox(height: 6),
+                if (!showFilter)
+                  const SizedBox.shrink()
+                else if (isNarrow(context))
                   SingleChildScrollView(
                     key: const Key('status-filter'),
                     scrollDirection: Axis.horizontal,
@@ -1220,6 +1734,7 @@ class _AccountChips extends StatelessWidget {
             chip(a.id, a.name, icon: accountTypeIcons[a.type]),
           if (hasCollections)
             chip(collectionsFilter, 'Collections', icon: Icons.folder_outlined),
+          chip(incomeFilter, 'Income', icon: Icons.savings_outlined),
         ],
       ),
     );
@@ -1228,11 +1743,15 @@ class _AccountChips extends StatelessWidget {
 
 class _TransfersSection extends StatelessWidget {
   const _TransfersSection({
+    this.expanded,
+    this.onHeaderTap,
     required this.transfers,
     required this.accountName,
     required this.onEdit,
   });
 
+  final bool? expanded;
+  final VoidCallback? onHeaderTap;
   final List<Transfer> transfers;
   final Map<String, String> accountName;
   final ValueChanged<Transfer> onEdit;
@@ -1246,23 +1765,26 @@ class _TransfersSection extends StatelessWidget {
           leading: const Icon(Icons.swap_horiz),
           title: 'Transfers',
           trailing: formatPeso(transfers.fold(0, (s, t) => s + t.amountCents)),
+          expanded: expanded,
+          onTap: onHeaderTap,
         ),
-        for (final t in transfers)
-          ListTile(
-            key: ValueKey('transfer-${t.id}'),
-            title: Text(
-              '${accountName[t.fromAccountId] ?? '?'} → '
-              '${accountName[t.toAccountId] ?? '?'}',
+        if (expanded != false)
+          for (final t in transfers)
+            ListTile(
+              key: ValueKey('transfer-${t.id}'),
+              title: Text(
+                '${accountName[t.fromAccountId] ?? '?'} → '
+                '${accountName[t.toAccountId] ?? '?'}',
+              ),
+              subtitle: Text(
+                [formatShortDate(t.transferredAt), ?t.note].join(' · '),
+              ),
+              trailing: Text(
+                formatPeso(t.amountCents),
+                style: Theme.of(context).textTheme.bodyLarge,
+              ),
+              onTap: () => onEdit(t),
             ),
-            subtitle: Text(
-              [formatShortDate(t.transferredAt), ?t.note].join(' · '),
-            ),
-            trailing: Text(
-              formatPeso(t.amountCents),
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            onTap: () => onEdit(t),
-          ),
       ],
     ),
   );
@@ -1274,6 +1796,8 @@ extension on String {
 
 class _IncomeSection extends StatelessWidget {
   const _IncomeSection({
+    this.expanded,
+    this.onHeaderTap,
     required this.incomes,
     required this.totals,
     required this.lastTopUp,
@@ -1282,6 +1806,8 @@ class _IncomeSection extends StatelessWidget {
     required this.onAdd,
   });
 
+  final bool? expanded;
+  final VoidCallback? onHeaderTap;
   final List<Income> incomes;
   final MonthTotals totals;
 
@@ -1307,17 +1833,21 @@ class _IncomeSection extends StatelessWidget {
             trailing:
                 '${formatPeso(totals.receivedCents)} of '
                 '${formatPeso(totals.incomeCents)}',
+            expanded: expanded,
+            onTap: onHeaderTap,
           ),
-          for (final income in incomes) _incomeRow(context, theme, income),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              key: const Key('add-income'),
-              onPressed: onAdd,
-              icon: const Icon(Icons.add),
-              label: const Text('Add income'),
+          if (expanded != false) ...[
+            for (final income in incomes) _incomeRow(context, theme, income),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const Key('add-income'),
+                onPressed: onAdd,
+                icon: const Icon(Icons.add),
+                label: const Text('Add income'),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

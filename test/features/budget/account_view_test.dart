@@ -124,7 +124,11 @@ void main() {
       expect(item('UB Loan'), findsNothing);
       expect(leftToPay(tester), '₱280.00');
 
-      await tester.tap(find.byKey(const ValueKey('account-chip-all')));
+      // The chips stay where they were scrolled to.
+      final all = find.byKey(const ValueKey('account-chip-all'));
+      await tester.ensureVisible(all);
+      await tester.pumpAndSettle();
+      await tester.tap(all);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('account-view')), findsNothing);
       expect(leftToPay(tester), '₱15,576.26');
