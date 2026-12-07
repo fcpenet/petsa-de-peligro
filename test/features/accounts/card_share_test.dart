@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
+import 'package:petsa/features/budget/data/budget_repository.dart';
+import 'package:petsa/features/budget/domain/imported.dart';
 
 import '../../helpers/test_db.dart';
 
@@ -59,5 +61,44 @@ void main() {
       cardShareUrl('abc', base: Uri.parse('file:///app')),
       'https://petsa.pages.dev/card/abc',
     );
+  });
+
+  test('whole-card and cardholder links are separate', () async {
+    final card = await repo.createCardShare(jcb);
+    final may = await repo.createCardShare(jcb, holder: 'MAY ANN P MINA');
+    expect((await repo.cardShares(jcb)).map((s) => s.token), [
+      card.token,
+      may.token,
+    ]);
+    // Replacing May Ann's leaves the whole-card one alone.
+    final may2 = await repo.createCardShare(jcb, holder: 'MAY ANN P MINA');
+    expect((await repo.cardShare(jcb))!.token, card.token);
+    expect(
+      (await repo.cardShare(jcb, holder: 'MAY ANN P MINA'))!.token,
+      may2.token,
+    );
+    await repo.revokeCardShare(jcb);
+    expect(await repo.cardShare(jcb), isNull);
+    expect(await repo.cardShare(jcb, holder: 'MAY ANN P MINA'), isNotNull);
+  });
+
+  test('cardholders come from the collections bank texts fill', () async {
+    final budget = BudgetRepository(db);
+    final month = (await budget.ensureMonth('2026-12')).id;
+    for (final holder in ['MAY ANN P MINA', 'MAY ANN P MINA', 'JOSE RIZAL']) {
+      await budget.addItem(
+        monthId: month,
+        name: 'Supplementary',
+        amountCents: 0,
+        accountId: jcb,
+        isCollection: true,
+        note: '$importedCollectionNotePrefix$holder',
+      );
+    }
+    expect(await repo.supplementaryHolders(jcb), [
+      'JOSE RIZAL',
+      'MAY ANN P MINA',
+    ]);
+    expect(holderShortName('MAY ANN P MINA'), 'May Ann');
   });
 }

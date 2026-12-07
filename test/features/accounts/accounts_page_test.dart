@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
+import 'package:petsa/features/budget/data/budget_repository.dart';
+import 'package:petsa/features/budget/domain/imported.dart';
 
 import '../../helpers/app_harness.dart';
 import '../../helpers/november.dart';
@@ -76,23 +78,77 @@ void main() {
     testWidgets('create, replace and turn off a link', (tester) async {
       final ids = await openCard(tester, 'JCB');
       final jcb = ids.accounts['JCB']!;
-      expect(find.byKey(const Key('share-link')), findsNothing);
+      expect(find.byKey(const Key('share-link-card')), findsNothing);
 
-      await tapKey(tester, 'share-create');
+      await tapKey(tester, 'share-create-card');
       final first = (await repo.cardShare(jcb))!;
       expect(
-        tester.widget<SelectableText>(find.byKey(const Key('share-link'))).data,
+        tester
+            .widget<SelectableText>(find.byKey(const Key('share-link-card')))
+            .data,
         endsWith('/card/${first.token}'),
       );
 
-      await tapKey(tester, 'share-replace');
+      await tapKey(tester, 'share-replace-card');
       final second = (await repo.cardShare(jcb))!;
       expect(second.token, isNot(first.token));
       expect(find.textContaining('old one no longer works'), findsOneWidget);
 
-      await tapKey(tester, 'share-revoke');
+      await tapKey(tester, 'share-revoke-card');
       expect(await repo.cardShare(jcb), isNull);
-      expect(find.byKey(const Key('share-create')), findsOneWidget);
+      expect(find.byKey(const Key('share-create-card')), findsOneWidget);
+      await closeApp(tester, db);
+    });
+
+    testWidgets('a phone shows it too, below Archived', (tester) async {
+      final ids = await seedNovember(db);
+      await pumpApp(
+        tester,
+        db,
+        location: '/accounts',
+        size: const Size(390, 844),
+      );
+      await tester.tap(find.byKey(ValueKey('account-${ids.accounts['JCB']}')));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tapKey(tester, 'share-create-card');
+      expect(find.byKey(const Key('share-link-card')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await closeApp(tester, db);
+    });
+
+    testWidgets('a supplementary cardholder gets a link of their own', (
+      tester,
+    ) async {
+      final ids = await seedNovember(db);
+      final rcbc = ids.accounts['RCBC Card']!;
+      // What the bank-text import creates.
+      await BudgetRepository(db).addItem(
+        monthId: ids.monthId,
+        name: 'Supplementary · May Ann',
+        amountCents: 0,
+        accountId: rcbc,
+        isCollection: true,
+        note: '${importedCollectionNotePrefix}MAY ANN P MINA',
+      );
+      await pumpApp(tester, db, location: '/accounts');
+      await tester.tap(find.byKey(ValueKey('account-$rcbc')));
+      await tester.pumpAndSettle();
+      expect(find.text('Whole card'), findsOneWidget);
+      expect(
+        find.text('May Ann (supplementary) · only their charges'),
+        findsOneWidget,
+      );
+
+      await tapKey(tester, 'share-create-MAY ANN P MINA');
+      final share = (await repo.cardShare(rcbc, holder: 'MAY ANN P MINA'))!;
+      expect(share.holder, 'MAY ANN P MINA');
+      // The whole-card link is separate and still off.
+      expect(await repo.cardShare(rcbc), isNull);
+      expect(find.byKey(const Key('share-create-card')), findsOneWidget);
+
+      await tapKey(tester, 'share-revoke-MAY ANN P MINA');
+      expect(await repo.cardShare(rcbc, holder: 'MAY ANN P MINA'), isNull);
       await closeApp(tester, db);
     });
 

@@ -210,21 +210,60 @@ export async function handleSms(request, env, fetchImpl = fetch, now = new Date(
     // Plain text body.
   }
 
-  const charge = parseSupplementary(text, received);
-  if (!charge) return json(200, { added: false, reason: 'not a supplementary charge text' });
+  const message = typeof text === 'string' ? text : JSON.stringify(text);
+  const respond = async (status, body, outcome, detail, itemId = null) => {
+    await logRequest(env, fetchImpl, { now, message, outcome, detail, itemId });
+    return json(status, body);
+  };
+
+  const charge = parseSupplementary(message, received);
+  if (!charge) {
+    const reason = 'not a supplementary charge text';
+    return respond(200, { added: false, reason }, 'ignored',
+      message.trim() ? reason : 'empty text (run by hand, or the Shortcut sent no message)');
+  }
   const account = parseCards(env.SMS_CARDS)[charge.last4];
+  const what = `${charge.store} · ₱${(charge.amountCents / 100).toFixed(2)} · ${charge.yearMonth}`;
   if (!account) {
-    return json(200, { added: false, reason: `no account for card ending ${charge.last4}` });
+    const reason = `no account for card ending ${charge.last4}`;
+    return respond(200, { added: false, reason }, 'unknown_card', `${reason} (${what})`);
   }
   try {
     const result = await addSupplementaryCharge(env, charge, account, { fetchImpl, now });
-    return json(200, {
+    return respond(200, {
       ...result,
       store: charge.store,
       amount: charge.amountCents / 100,
       month: charge.yearMonth,
-    });
+    },
+    result.added ? 'added' : result.reason === 'already added' ? 'duplicate' : 'unknown_card',
+    result.added ? what : `${result.reason} (${what})`,
+    result.added ? result.id : null);
+  } catch (e) {
+    return respond(502, { error: 'could not save, try again' }, 'error', `${e.message} (${what})`);
+  }
+}
+
+const LOG_DAYS = 90;
+const MAX_MESSAGE = 2000;
+
+/**
+ * Keeps a record of an authorised request for the hidden log page (table
+ * sms_log), and drops records older than [LOG_DAYS]. Never throws: a log
+ * that can't be written mustn't lose the charge.
+ */
+export async function logRequest(env, fetchImpl, { now, message, outcome, detail, itemId }, newId = () => crypto.randomUUID()) {
+  const stamp = Math.floor(now.getTime() / 1000);
+  try {
+    await query(env, fetchImpl, [
+      [
+        `INSERT INTO sms_log (id, updated_at, received_at, message, outcome, detail, item_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [newId(), stamp, stamp, `${message}`.slice(0, MAX_MESSAGE), outcome, detail ?? null, itemId],
+      ],
+      ['DELETE FROM sms_log WHERE received_at < ?', [stamp - LOG_DAYS * 86400]],
+    ]);
   } catch {
-    return json(502, { error: 'could not save, try again' });
+    // The table may not exist until the app has upgraded the database.
   }
 }

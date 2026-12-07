@@ -34,3 +34,13 @@ bool onlyImported(Iterable<BudgetItem> items) {
   final imported = importedIds(items);
   return items.every((i) => i.deletedAt != null || imported.contains(i.id));
 }
+
+/// 'MAY ANN P MINA' → 'May Ann': initials and surname dropped, as the
+/// bank-text import names its collections.
+String holderShortName(String holder) {
+  final words = holder.trim().split(RegExp(r'\s+')).where((w) => w.length > 1);
+  final kept = words.length > 2 ? words.take(words.length - 1) : words;
+  return kept
+      .map((w) => w[0].toUpperCase() + w.substring(1).toLowerCase())
+      .join(' ');
+}

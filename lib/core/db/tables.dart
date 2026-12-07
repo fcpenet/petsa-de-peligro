@@ -141,5 +141,30 @@ class Templates extends Table with SyncColumns {
 class CardShares extends Table with SyncColumns {
   TextColumn get accountId => text().references(Accounts, #id)();
   TextColumn get token => text().unique()();
+
+  /// A supplementary cardholder as the bank's texts name them (e.g. MAY
+  /// ANN P MINA): the page then shows only their charges. Null for the
+  /// whole card.
+  TextColumn get holder => text().nullable()();
   DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
+}
+
+/// What the bank-text endpoint (web_proxy/src/sms.js) received and did,
+/// for the hidden log page. Only requests with the right key are kept,
+/// for 90 days.
+@DataClassName('SmsLogEntry')
+class SmsLog extends Table with SyncColumns {
+  DateTimeColumn get receivedAt => dateTime()();
+
+  /// The text as the Shortcut sent it.
+  TextColumn get message => text()();
+
+  /// added, duplicate, ignored, unknown_card or error.
+  TextColumn get outcome => text()();
+
+  /// The reason or what was added, in words.
+  TextColumn get detail => text().nullable()();
+
+  /// The expense it added.
+  TextColumn get itemId => text().nullable()();
 }

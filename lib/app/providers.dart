@@ -57,11 +57,18 @@ final templatesProvider = StreamProvider<List<TemplateRow>>(
   (ref) => ref.watch(templateRepositoryProvider).watchTemplates(),
 );
 
-/// A credit card's no-login link, when turned on.
-final cardShareProvider = StreamProvider.family<CardShare?, String>(
+/// A credit card's no-login links that are turned on.
+final cardSharesProvider = StreamProvider.family<List<CardShare>, String>(
   (ref, accountId) =>
-      ref.watch(accountRepositoryProvider).watchCardShare(accountId),
+      ref.watch(accountRepositoryProvider).watchCardShares(accountId),
 );
+
+/// A card's supplementary cardholders (from the bank-text import).
+final supplementaryHoldersProvider =
+    FutureProvider.family<List<String>, String>(
+      (ref, accountId) =>
+          ref.watch(accountRepositoryProvider).supplementaryHolders(accountId),
+    );
 
 final institutionsProvider = StreamProvider<List<Institution>>(
   (ref) => ref.watch(accountRepositoryProvider).watchInstitutions(),

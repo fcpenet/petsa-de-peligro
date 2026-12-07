@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:drift/drift.dart';
 
 import '../../../core/db/database.dart';
+import '../../budget/domain/imported.dart';
 
 class AccountRepository {
   AccountRepository(this._db);
@@ -116,22 +117,52 @@ class AccountRepository {
 
   // ------------------------------------------------------------ card pages
 
-  /// The card's no-login link, if it has one turned on.
-  Stream<CardShare?> watchCardShare(String accountId) =>
-      _cardShare(accountId).watchSingleOrNull();
+  /// The card's no-login links that are turned on: at most one for the
+  /// whole card ([CardShare.holder] null) and one per supplementary
+  /// cardholder.
+  Stream<List<CardShare>> watchCardShares(String accountId) =>
+      _cardShares(accountId).watch();
 
-  Future<CardShare?> cardShare(String accountId) =>
-      _cardShare(accountId).getSingleOrNull();
+  Future<List<CardShare>> cardShares(String accountId) =>
+      _cardShares(accountId).get();
 
-  SimpleSelectStatement<$CardSharesTable, CardShare> _cardShare(
+  /// The link for the whole card, or for [holder]'s charges.
+  Future<CardShare?> cardShare(String accountId, {String? holder}) async =>
+      (await cardShares(accountId))
+          .where((s) => s.holder == holder)
+          .firstOrNull;
+
+  SimpleSelectStatement<$CardSharesTable, CardShare> _cardShares(
     String accountId,
-  ) =>
-      _db.select(_db.cardShares)
-        ..where((s) => s.accountId.equals(accountId) & s.deletedAt.isNull());
+  ) => _db.select(_db.cardShares)
+    ..where((s) => s.accountId.equals(accountId) & s.deletedAt.isNull())
+    ..orderBy([(s) => OrderingTerm(expression: s.createdAt)]);
 
-  /// Turns on a no-login link for the credit card [accountId], replacing
-  /// (and so turning off) any link it had.
-  Future<CardShare> createCardShare(String accountId) async {
+  /// Supplementary cardholders of the card [accountId], as the bank's texts
+  /// name them: those with a collection the texts fill (see
+  /// [importedCollectionNotePrefix]), in any month.
+  Future<List<String>> supplementaryHolders(String accountId) async {
+    final rows =
+        await (_db.selectOnly(_db.items, distinct: true)
+              ..addColumns([_db.items.note])
+              ..where(
+                _db.items.accountId.equals(accountId) &
+                    _db.items.isCollection.equals(true) &
+                    _db.items.parentId.isNull() &
+                    _db.items.deletedAt.isNull() &
+                    _db.items.note.like('$importedCollectionNotePrefix%'),
+              ))
+            .get();
+    return [
+      for (final r in rows)
+        r.read(_db.items.note)!.substring(importedCollectionNotePrefix.length),
+    ]..sort();
+  }
+
+  /// Turns on a no-login link for the credit card [accountId] — for the
+  /// whole card, or only [holder]'s charges — replacing (and so turning
+  /// off) the link it had for the same.
+  Future<CardShare> createCardShare(String accountId, {String? holder}) async {
     final account = await (_db.select(
       _db.accounts,
     )..where((a) => a.id.equals(accountId) & a.deletedAt.isNull())).getSingle();
@@ -139,23 +170,29 @@ class AccountRepository {
       throw ArgumentError.value(accountId, 'accountId', 'not a credit card');
     }
     return _db.transaction(() async {
-      await revokeCardShare(accountId);
+      await revokeCardShare(accountId, holder: holder);
       return _db
           .into(_db.cardShares)
           .insertReturning(
             CardSharesCompanion.insert(
               accountId: accountId,
               token: newShareToken(),
+              holder: Value(holder),
             ),
           );
     });
   }
 
-  /// Turns the card's no-login link off. Its link stops working at once.
-  Future<void> revokeCardShare(String accountId) {
+  /// Turns the link for the whole card, or for [holder], off. It stops
+  /// working at once.
+  Future<void> revokeCardShare(String accountId, {String? holder}) {
     final now = DateTime.now();
-    return (_db.update(_db.cardShares)
-          ..where((s) => s.accountId.equals(accountId) & s.deletedAt.isNull()))
+    return (_db.update(_db.cardShares)..where(
+          (s) =>
+              s.accountId.equals(accountId) &
+              s.deletedAt.isNull() &
+              (holder == null ? s.holder.isNull() : s.holder.equals(holder)),
+        ))
         .write(
           CardSharesCompanion(deletedAt: Value(now), updatedAt: Value(now)),
         );

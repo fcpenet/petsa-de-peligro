@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/db/database.dart';
 import '../../../core/ui/adaptive.dart';
+import '../../budget/domain/imported.dart';
 import '../data/account_repository.dart';
 
 const accountTypeLabels = {
@@ -213,8 +214,10 @@ class _CardShareSectionState extends ConsumerState<CardShareSection> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final share = ref.watch(cardShareProvider(widget.accountId)).value;
-    final url = share == null ? null : cardShareUrl(share.token);
+    final shares = ref.watch(cardSharesProvider(widget.accountId)).value ?? [];
+    final holders =
+        ref.watch(supplementaryHoldersProvider(widget.accountId)).value ??
+        const <String>[];
     return Column(
       key: const Key('card-share'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -222,71 +225,111 @@ class _CardShareSectionState extends ConsumerState<CardShareSection> {
         Text('Card page', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),
         Text(
-          url == null
-              ? 'Share this card’s charges with a supplementary cardholder. '
-                    'Anyone with the link can see them, month by month, '
-                    'without logging in; nobody can change anything there.'
-              : 'Anyone with this link can see this card’s charges without '
-                    'logging in. Turn it off or replace it if it was shared '
-                    'by mistake.',
+          'A read-only page anyone with the link can open without logging '
+          'in. Share the whole card, or only a supplementary cardholder’s '
+          'charges. Turn a link off or replace it if it was shared by '
+          'mistake.',
           style: theme.textTheme.bodySmall,
         ),
-        const SizedBox(height: 8),
-        if (url == null)
-          OutlinedButton.icon(
-            key: const Key('share-create'),
-            onPressed: _busy
-                ? null
-                : () => _run(
-                    () => _repo.createCardShare(widget.accountId),
-                    'Card page link created',
-                  ),
-            icon: const Icon(Icons.link),
-            label: const Text('Create a link'),
-          )
-        else ...[
-          SelectableText(
-            url,
-            key: const Key('share-link'),
-            style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+        for (final holder in [null, ...holders])
+          _shareRow(
+            context,
+            holder: holder,
+            share: shares.where((s) => s.holder == holder).firstOrNull,
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              FilledButton.tonalIcon(
-                key: const Key('share-copy'),
-                onPressed: () => _copy(url),
-                icon: const Icon(Icons.copy),
-                label: const Text('Copy link'),
-              ),
-              TextButton.icon(
-                key: const Key('share-replace'),
-                onPressed: _busy
-                    ? null
-                    : () => _run(
-                        () => _repo.createCardShare(widget.accountId),
-                        'New link created; the old one no longer works',
-                      ),
-                icon: const Icon(Icons.autorenew),
-                label: const Text('New link'),
-              ),
-              TextButton.icon(
-                key: const Key('share-revoke'),
-                onPressed: _busy
-                    ? null
-                    : () => _run(
-                        () => _repo.revokeCardShare(widget.accountId),
-                        'Card page turned off',
-                      ),
-                icon: const Icon(Icons.link_off),
-                label: const Text('Turn off'),
-              ),
-            ],
-          ),
-        ],
       ],
+    );
+  }
+
+  Widget _shareRow(
+    BuildContext context, {
+    required String? holder,
+    required CardShare? share,
+  }) {
+    final theme = Theme.of(context);
+    final id = holder ?? 'card';
+    final url = share == null ? null : cardShareUrl(share.token);
+    return Padding(
+      key: ValueKey('share-$id'),
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            holder == null
+                ? 'Whole card'
+                : '${holderShortName(holder)} (supplementary) · only their '
+                      'charges',
+            style: theme.textTheme.labelLarge,
+          ),
+          const SizedBox(height: 4),
+          if (url == null)
+            OutlinedButton.icon(
+              key: ValueKey('share-create-$id'),
+              onPressed: _busy
+                  ? null
+                  : () => _run(
+                      () => _repo.createCardShare(
+                        widget.accountId,
+                        holder: holder,
+                      ),
+                      'Card page link created',
+                    ),
+              icon: const Icon(Icons.link),
+              label: const Text('Create a link'),
+            )
+          else ...[
+            SelectableText(
+              url,
+              key: ValueKey('share-link-$id'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontFamily: 'monospace',
+              ),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                FilledButton.tonalIcon(
+                  key: ValueKey('share-copy-$id'),
+                  onPressed: () => _copy(url),
+                  icon: const Icon(Icons.copy),
+                  label: const Text('Copy link'),
+                ),
+                TextButton.icon(
+                  key: ValueKey('share-replace-$id'),
+                  onPressed: _busy
+                      ? null
+                      : () => _run(
+                          () => _repo.createCardShare(
+                            widget.accountId,
+                            holder: holder,
+                          ),
+                          'New link created; the old one no longer works',
+                        ),
+                  icon: const Icon(Icons.autorenew),
+                  label: const Text('New link'),
+                ),
+                TextButton.icon(
+                  key: ValueKey('share-revoke-$id'),
+                  onPressed: _busy
+                      ? null
+                      : () => _run(
+                          () => _repo.revokeCardShare(
+                            widget.accountId,
+                            holder: holder,
+                          ),
+                          'Card page turned off',
+                        ),
+                  icon: const Icon(Icons.link_off),
+                  label: const Text('Turn off'),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

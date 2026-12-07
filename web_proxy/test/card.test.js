@@ -39,6 +39,7 @@ const item = (o) => ({
   paid_at: null,
   charged_at: null,
   due_day: null,
+  note: null,
   status: 'planned',
   ...o,
 });
@@ -192,4 +193,26 @@ test('helpers', () => {
   assert.deepEqual(cardTotals(charges), {
     toSettle: 80000, paid: 55000, notCharged: 560000, total: 695000,
   });
+});
+
+test('a supplementary link shows only that cardholder\'s charges', async () => {
+  const holderItems = [
+    ...december,
+    item({ id: 'supp', name: 'Supplementary · May Ann', amount_cents: 0, account_id: JCB, is_collection: 1, note: 'Added from RCBC texts for MAY ANN P MINA', status: 'charged' }),
+    item({ id: 'snr', name: 'S&R MEMBERSHIP FORT', amount_cents: 935900, parent_id: 'supp', status: 'charged', charged_at: 1796289240 }),
+  ];
+  const turso = fakeTurso({
+    cards: [{ id: JCB, name: 'RCBC Card', holder: 'MAY ANN P MINA' }],
+    items: holderItems,
+  });
+  const res = await handleCard(get(), env, TOKEN, turso.impl, DEC_7);
+  const page = await res.text();
+  assert.match(page, /<title>May Ann · RCBC Card · December 2026<\/title>/);
+  assert.match(page, /Supplementary card charges/);
+  assert.ok(page.includes('S&amp;R MEMBERSHIP FORT'));
+  for (const other of ['Netflix', 'Manulife', 'Grab', 'milk 2L']) {
+    assert.ok(!page.includes(other), `${other} is the main cardholder's`);
+  }
+  assert.ok(page.includes('₱9,359.00'));
+  assert.equal(cardCharges(holderItems, JCB, 'SOMEONE ELSE').length, 0);
 });

@@ -4176,6 +4176,15 @@ class $CardSharesTable extends CardShares
     requiredDuringInsert: true,
     defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
   );
+  static const VerificationMeta _holderMeta = const VerificationMeta('holder');
+  @override
+  late final GeneratedColumn<String> holder = GeneratedColumn<String>(
+    'holder',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -4195,6 +4204,7 @@ class $CardSharesTable extends CardShares
     deletedAt,
     accountId,
     token,
+    holder,
     createdAt,
   ];
   @override
@@ -4240,6 +4250,12 @@ class $CardSharesTable extends CardShares
     } else if (isInserting) {
       context.missing(_tokenMeta);
     }
+    if (data.containsKey('holder')) {
+      context.handle(
+        _holderMeta,
+        holder.isAcceptableOrUnknown(data['holder']!, _holderMeta),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -4275,6 +4291,10 @@ class $CardSharesTable extends CardShares
         DriftSqlType.string,
         data['${effectivePrefix}token'],
       )!,
+      holder: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}holder'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -4294,6 +4314,11 @@ class CardShare extends DataClass implements Insertable<CardShare> {
   final DateTime? deletedAt;
   final String accountId;
   final String token;
+
+  /// A supplementary cardholder as the bank's texts name them (e.g. MAY
+  /// ANN P MINA): the page then shows only their charges. Null for the
+  /// whole card.
+  final String? holder;
   final DateTime createdAt;
   const CardShare({
     required this.id,
@@ -4301,6 +4326,7 @@ class CardShare extends DataClass implements Insertable<CardShare> {
     this.deletedAt,
     required this.accountId,
     required this.token,
+    this.holder,
     required this.createdAt,
   });
   @override
@@ -4313,6 +4339,9 @@ class CardShare extends DataClass implements Insertable<CardShare> {
     }
     map['account_id'] = Variable<String>(accountId);
     map['token'] = Variable<String>(token);
+    if (!nullToAbsent || holder != null) {
+      map['holder'] = Variable<String>(holder);
+    }
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
   }
@@ -4326,6 +4355,9 @@ class CardShare extends DataClass implements Insertable<CardShare> {
           : Value(deletedAt),
       accountId: Value(accountId),
       token: Value(token),
+      holder: holder == null && nullToAbsent
+          ? const Value.absent()
+          : Value(holder),
       createdAt: Value(createdAt),
     );
   }
@@ -4341,6 +4373,7 @@ class CardShare extends DataClass implements Insertable<CardShare> {
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
       accountId: serializer.fromJson<String>(json['accountId']),
       token: serializer.fromJson<String>(json['token']),
+      holder: serializer.fromJson<String?>(json['holder']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
   }
@@ -4353,6 +4386,7 @@ class CardShare extends DataClass implements Insertable<CardShare> {
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
       'accountId': serializer.toJson<String>(accountId),
       'token': serializer.toJson<String>(token),
+      'holder': serializer.toJson<String?>(holder),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
   }
@@ -4363,6 +4397,7 @@ class CardShare extends DataClass implements Insertable<CardShare> {
     Value<DateTime?> deletedAt = const Value.absent(),
     String? accountId,
     String? token,
+    Value<String?> holder = const Value.absent(),
     DateTime? createdAt,
   }) => CardShare(
     id: id ?? this.id,
@@ -4370,6 +4405,7 @@ class CardShare extends DataClass implements Insertable<CardShare> {
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
     accountId: accountId ?? this.accountId,
     token: token ?? this.token,
+    holder: holder.present ? holder.value : this.holder,
     createdAt: createdAt ?? this.createdAt,
   );
   CardShare copyWithCompanion(CardSharesCompanion data) {
@@ -4379,6 +4415,7 @@ class CardShare extends DataClass implements Insertable<CardShare> {
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
       accountId: data.accountId.present ? data.accountId.value : this.accountId,
       token: data.token.present ? data.token.value : this.token,
+      holder: data.holder.present ? data.holder.value : this.holder,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -4391,14 +4428,22 @@ class CardShare extends DataClass implements Insertable<CardShare> {
           ..write('deletedAt: $deletedAt, ')
           ..write('accountId: $accountId, ')
           ..write('token: $token, ')
+          ..write('holder: $holder, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, updatedAt, deletedAt, accountId, token, createdAt);
+  int get hashCode => Object.hash(
+    id,
+    updatedAt,
+    deletedAt,
+    accountId,
+    token,
+    holder,
+    createdAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -4408,6 +4453,7 @@ class CardShare extends DataClass implements Insertable<CardShare> {
           other.deletedAt == this.deletedAt &&
           other.accountId == this.accountId &&
           other.token == this.token &&
+          other.holder == this.holder &&
           other.createdAt == this.createdAt);
 }
 
@@ -4417,6 +4463,7 @@ class CardSharesCompanion extends UpdateCompanion<CardShare> {
   final Value<DateTime?> deletedAt;
   final Value<String> accountId;
   final Value<String> token;
+  final Value<String?> holder;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
   const CardSharesCompanion({
@@ -4425,6 +4472,7 @@ class CardSharesCompanion extends UpdateCompanion<CardShare> {
     this.deletedAt = const Value.absent(),
     this.accountId = const Value.absent(),
     this.token = const Value.absent(),
+    this.holder = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -4434,6 +4482,7 @@ class CardSharesCompanion extends UpdateCompanion<CardShare> {
     this.deletedAt = const Value.absent(),
     required String accountId,
     required String token,
+    this.holder = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
@@ -4444,6 +4493,7 @@ class CardSharesCompanion extends UpdateCompanion<CardShare> {
     Expression<DateTime>? deletedAt,
     Expression<String>? accountId,
     Expression<String>? token,
+    Expression<String>? holder,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
   }) {
@@ -4453,6 +4503,7 @@ class CardSharesCompanion extends UpdateCompanion<CardShare> {
       if (deletedAt != null) 'deleted_at': deletedAt,
       if (accountId != null) 'account_id': accountId,
       if (token != null) 'token': token,
+      if (holder != null) 'holder': holder,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -4464,6 +4515,7 @@ class CardSharesCompanion extends UpdateCompanion<CardShare> {
     Value<DateTime?>? deletedAt,
     Value<String>? accountId,
     Value<String>? token,
+    Value<String?>? holder,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
   }) {
@@ -4473,6 +4525,7 @@ class CardSharesCompanion extends UpdateCompanion<CardShare> {
       deletedAt: deletedAt ?? this.deletedAt,
       accountId: accountId ?? this.accountId,
       token: token ?? this.token,
+      holder: holder ?? this.holder,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
     );
@@ -4496,6 +4549,9 @@ class CardSharesCompanion extends UpdateCompanion<CardShare> {
     if (token.present) {
       map['token'] = Variable<String>(token.value);
     }
+    if (holder.present) {
+      map['holder'] = Variable<String>(holder.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -4513,7 +4569,524 @@ class CardSharesCompanion extends UpdateCompanion<CardShare> {
           ..write('deletedAt: $deletedAt, ')
           ..write('accountId: $accountId, ')
           ..write('token: $token, ')
+          ..write('holder: $holder, ')
           ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SmsLogTable extends SmsLog with TableInfo<$SmsLogTable, SmsLogEntry> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SmsLogTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    clientDefault: newId,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    clientDefault: DateTime.now,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> deletedAt = GeneratedColumn<DateTime>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _receivedAtMeta = const VerificationMeta(
+    'receivedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> receivedAt = GeneratedColumn<DateTime>(
+    'received_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _messageMeta = const VerificationMeta(
+    'message',
+  );
+  @override
+  late final GeneratedColumn<String> message = GeneratedColumn<String>(
+    'message',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _outcomeMeta = const VerificationMeta(
+    'outcome',
+  );
+  @override
+  late final GeneratedColumn<String> outcome = GeneratedColumn<String>(
+    'outcome',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _detailMeta = const VerificationMeta('detail');
+  @override
+  late final GeneratedColumn<String> detail = GeneratedColumn<String>(
+    'detail',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _itemIdMeta = const VerificationMeta('itemId');
+  @override
+  late final GeneratedColumn<String> itemId = GeneratedColumn<String>(
+    'item_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    updatedAt,
+    deletedAt,
+    receivedAt,
+    message,
+    outcome,
+    detail,
+    itemId,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'sms_log';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SmsLogEntry> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('received_at')) {
+      context.handle(
+        _receivedAtMeta,
+        receivedAt.isAcceptableOrUnknown(data['received_at']!, _receivedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_receivedAtMeta);
+    }
+    if (data.containsKey('message')) {
+      context.handle(
+        _messageMeta,
+        message.isAcceptableOrUnknown(data['message']!, _messageMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_messageMeta);
+    }
+    if (data.containsKey('outcome')) {
+      context.handle(
+        _outcomeMeta,
+        outcome.isAcceptableOrUnknown(data['outcome']!, _outcomeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_outcomeMeta);
+    }
+    if (data.containsKey('detail')) {
+      context.handle(
+        _detailMeta,
+        detail.isAcceptableOrUnknown(data['detail']!, _detailMeta),
+      );
+    }
+    if (data.containsKey('item_id')) {
+      context.handle(
+        _itemIdMeta,
+        itemId.isAcceptableOrUnknown(data['item_id']!, _itemIdMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SmsLogEntry map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SmsLogEntry(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      receivedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}received_at'],
+      )!,
+      message: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message'],
+      )!,
+      outcome: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}outcome'],
+      )!,
+      detail: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}detail'],
+      ),
+      itemId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}item_id'],
+      ),
+    );
+  }
+
+  @override
+  $SmsLogTable createAlias(String alias) {
+    return $SmsLogTable(attachedDatabase, alias);
+  }
+}
+
+class SmsLogEntry extends DataClass implements Insertable<SmsLogEntry> {
+  final String id;
+  final DateTime updatedAt;
+  final DateTime? deletedAt;
+  final DateTime receivedAt;
+
+  /// The text as the Shortcut sent it.
+  final String message;
+
+  /// added, duplicate, ignored, unknown_card or error.
+  final String outcome;
+
+  /// The reason or what was added, in words.
+  final String? detail;
+
+  /// The expense it added.
+  final String? itemId;
+  const SmsLogEntry({
+    required this.id,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.receivedAt,
+    required this.message,
+    required this.outcome,
+    this.detail,
+    this.itemId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt);
+    }
+    map['received_at'] = Variable<DateTime>(receivedAt);
+    map['message'] = Variable<String>(message);
+    map['outcome'] = Variable<String>(outcome);
+    if (!nullToAbsent || detail != null) {
+      map['detail'] = Variable<String>(detail);
+    }
+    if (!nullToAbsent || itemId != null) {
+      map['item_id'] = Variable<String>(itemId);
+    }
+    return map;
+  }
+
+  SmsLogCompanion toCompanion(bool nullToAbsent) {
+    return SmsLogCompanion(
+      id: Value(id),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      receivedAt: Value(receivedAt),
+      message: Value(message),
+      outcome: Value(outcome),
+      detail: detail == null && nullToAbsent
+          ? const Value.absent()
+          : Value(detail),
+      itemId: itemId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(itemId),
+    );
+  }
+
+  factory SmsLogEntry.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SmsLogEntry(
+      id: serializer.fromJson<String>(json['id']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
+      receivedAt: serializer.fromJson<DateTime>(json['receivedAt']),
+      message: serializer.fromJson<String>(json['message']),
+      outcome: serializer.fromJson<String>(json['outcome']),
+      detail: serializer.fromJson<String?>(json['detail']),
+      itemId: serializer.fromJson<String?>(json['itemId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'deletedAt': serializer.toJson<DateTime?>(deletedAt),
+      'receivedAt': serializer.toJson<DateTime>(receivedAt),
+      'message': serializer.toJson<String>(message),
+      'outcome': serializer.toJson<String>(outcome),
+      'detail': serializer.toJson<String?>(detail),
+      'itemId': serializer.toJson<String?>(itemId),
+    };
+  }
+
+  SmsLogEntry copyWith({
+    String? id,
+    DateTime? updatedAt,
+    Value<DateTime?> deletedAt = const Value.absent(),
+    DateTime? receivedAt,
+    String? message,
+    String? outcome,
+    Value<String?> detail = const Value.absent(),
+    Value<String?> itemId = const Value.absent(),
+  }) => SmsLogEntry(
+    id: id ?? this.id,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    receivedAt: receivedAt ?? this.receivedAt,
+    message: message ?? this.message,
+    outcome: outcome ?? this.outcome,
+    detail: detail.present ? detail.value : this.detail,
+    itemId: itemId.present ? itemId.value : this.itemId,
+  );
+  SmsLogEntry copyWithCompanion(SmsLogCompanion data) {
+    return SmsLogEntry(
+      id: data.id.present ? data.id.value : this.id,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      receivedAt: data.receivedAt.present
+          ? data.receivedAt.value
+          : this.receivedAt,
+      message: data.message.present ? data.message.value : this.message,
+      outcome: data.outcome.present ? data.outcome.value : this.outcome,
+      detail: data.detail.present ? data.detail.value : this.detail,
+      itemId: data.itemId.present ? data.itemId.value : this.itemId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SmsLogEntry(')
+          ..write('id: $id, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('receivedAt: $receivedAt, ')
+          ..write('message: $message, ')
+          ..write('outcome: $outcome, ')
+          ..write('detail: $detail, ')
+          ..write('itemId: $itemId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    updatedAt,
+    deletedAt,
+    receivedAt,
+    message,
+    outcome,
+    detail,
+    itemId,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SmsLogEntry &&
+          other.id == this.id &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.receivedAt == this.receivedAt &&
+          other.message == this.message &&
+          other.outcome == this.outcome &&
+          other.detail == this.detail &&
+          other.itemId == this.itemId);
+}
+
+class SmsLogCompanion extends UpdateCompanion<SmsLogEntry> {
+  final Value<String> id;
+  final Value<DateTime> updatedAt;
+  final Value<DateTime?> deletedAt;
+  final Value<DateTime> receivedAt;
+  final Value<String> message;
+  final Value<String> outcome;
+  final Value<String?> detail;
+  final Value<String?> itemId;
+  final Value<int> rowid;
+  const SmsLogCompanion({
+    this.id = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.receivedAt = const Value.absent(),
+    this.message = const Value.absent(),
+    this.outcome = const Value.absent(),
+    this.detail = const Value.absent(),
+    this.itemId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SmsLogCompanion.insert({
+    this.id = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    required DateTime receivedAt,
+    required String message,
+    required String outcome,
+    this.detail = const Value.absent(),
+    this.itemId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : receivedAt = Value(receivedAt),
+       message = Value(message),
+       outcome = Value(outcome);
+  static Insertable<SmsLogEntry> custom({
+    Expression<String>? id,
+    Expression<DateTime>? updatedAt,
+    Expression<DateTime>? deletedAt,
+    Expression<DateTime>? receivedAt,
+    Expression<String>? message,
+    Expression<String>? outcome,
+    Expression<String>? detail,
+    Expression<String>? itemId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (receivedAt != null) 'received_at': receivedAt,
+      if (message != null) 'message': message,
+      if (outcome != null) 'outcome': outcome,
+      if (detail != null) 'detail': detail,
+      if (itemId != null) 'item_id': itemId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SmsLogCompanion copyWith({
+    Value<String>? id,
+    Value<DateTime>? updatedAt,
+    Value<DateTime?>? deletedAt,
+    Value<DateTime>? receivedAt,
+    Value<String>? message,
+    Value<String>? outcome,
+    Value<String?>? detail,
+    Value<String?>? itemId,
+    Value<int>? rowid,
+  }) {
+    return SmsLogCompanion(
+      id: id ?? this.id,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      receivedAt: receivedAt ?? this.receivedAt,
+      message: message ?? this.message,
+      outcome: outcome ?? this.outcome,
+      detail: detail ?? this.detail,
+      itemId: itemId ?? this.itemId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt.value);
+    }
+    if (receivedAt.present) {
+      map['received_at'] = Variable<DateTime>(receivedAt.value);
+    }
+    if (message.present) {
+      map['message'] = Variable<String>(message.value);
+    }
+    if (outcome.present) {
+      map['outcome'] = Variable<String>(outcome.value);
+    }
+    if (detail.present) {
+      map['detail'] = Variable<String>(detail.value);
+    }
+    if (itemId.present) {
+      map['item_id'] = Variable<String>(itemId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SmsLogCompanion(')
+          ..write('id: $id, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('receivedAt: $receivedAt, ')
+          ..write('message: $message, ')
+          ..write('outcome: $outcome, ')
+          ..write('detail: $detail, ')
+          ..write('itemId: $itemId, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -4532,6 +5105,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $TransfersTable transfers = $TransfersTable(this);
   late final $TemplatesTable templates = $TemplatesTable(this);
   late final $CardSharesTable cardShares = $CardSharesTable(this);
+  late final $SmsLogTable smsLog = $SmsLogTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -4546,6 +5120,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     transfers,
     templates,
     cardShares,
+    smsLog,
   ];
 }
 
@@ -8399,6 +8974,7 @@ typedef $$CardSharesTableCreateCompanionBuilder = CardSharesCompanion Function({
   Value<DateTime?> deletedAt,
   required String accountId,
   required String token,
+  Value<String?> holder,
   Value<DateTime> createdAt,
   Value<int> rowid,
 });
@@ -8408,6 +8984,7 @@ typedef $$CardSharesTableUpdateCompanionBuilder = CardSharesCompanion Function({
   Value<DateTime?> deletedAt,
   Value<String> accountId,
   Value<String> token,
+  Value<String?> holder,
   Value<DateTime> createdAt,
   Value<int> rowid,
 });
@@ -8460,6 +9037,11 @@ class $$CardSharesTableFilterComposer
 
   ColumnFilters<String> get token => $composableBuilder(
     column: $table.token,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get holder => $composableBuilder(
+    column: $table.holder,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -8521,6 +9103,11 @@ class $$CardSharesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get holder => $composableBuilder(
+    column: $table.holder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -8570,6 +9157,9 @@ class $$CardSharesTableAnnotationComposer
 
   GeneratedColumn<String> get token =>
       $composableBuilder(column: $table.token, builder: (column) => column);
+
+  GeneratedColumn<String> get holder =>
+      $composableBuilder(column: $table.holder, builder: (column) => column);
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -8631,6 +9221,7 @@ class $$CardSharesTableTableManager
                 Value<DateTime?> deletedAt = const Value.absent(),
                 Value<String> accountId = const Value.absent(),
                 Value<String> token = const Value.absent(),
+                Value<String?> holder = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CardSharesCompanion(
@@ -8639,6 +9230,7 @@ class $$CardSharesTableTableManager
                 deletedAt: deletedAt,
                 accountId: accountId,
                 token: token,
+                holder: holder,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -8649,6 +9241,7 @@ class $$CardSharesTableTableManager
                 Value<DateTime?> deletedAt = const Value.absent(),
                 required String accountId,
                 required String token,
+                Value<String?> holder = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CardSharesCompanion.insert(
@@ -8657,6 +9250,7 @@ class $$CardSharesTableTableManager
                 deletedAt: deletedAt,
                 accountId: accountId,
                 token: token,
+                holder: holder,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -8725,6 +9319,269 @@ typedef $$CardSharesTableProcessedTableManager =
       CardShare,
       PrefetchHooks Function({bool accountId})
     >;
+typedef $$SmsLogTableCreateCompanionBuilder = SmsLogCompanion Function({
+  Value<String> id,
+  Value<DateTime> updatedAt,
+  Value<DateTime?> deletedAt,
+  required DateTime receivedAt,
+  required String message,
+  required String outcome,
+  Value<String?> detail,
+  Value<String?> itemId,
+  Value<int> rowid,
+});
+typedef $$SmsLogTableUpdateCompanionBuilder = SmsLogCompanion Function({
+  Value<String> id,
+  Value<DateTime> updatedAt,
+  Value<DateTime?> deletedAt,
+  Value<DateTime> receivedAt,
+  Value<String> message,
+  Value<String> outcome,
+  Value<String?> detail,
+  Value<String?> itemId,
+  Value<int> rowid,
+});
+
+class $$SmsLogTableFilterComposer
+    extends Composer<_$AppDatabase, $SmsLogTable> {
+  $$SmsLogTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get message => $composableBuilder(
+    column: $table.message,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get outcome => $composableBuilder(
+    column: $table.outcome,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get detail => $composableBuilder(
+    column: $table.detail,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get itemId => $composableBuilder(
+    column: $table.itemId,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SmsLogTableOrderingComposer
+    extends Composer<_$AppDatabase, $SmsLogTable> {
+  $$SmsLogTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get message => $composableBuilder(
+    column: $table.message,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get outcome => $composableBuilder(
+    column: $table.outcome,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get detail => $composableBuilder(
+    column: $table.detail,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get itemId => $composableBuilder(
+    column: $table.itemId,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SmsLogTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SmsLogTable> {
+  $$SmsLogTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get message =>
+      $composableBuilder(column: $table.message, builder: (column) => column);
+
+  GeneratedColumn<String> get outcome =>
+      $composableBuilder(column: $table.outcome, builder: (column) => column);
+
+  GeneratedColumn<String> get detail =>
+      $composableBuilder(column: $table.detail, builder: (column) => column);
+
+  GeneratedColumn<String> get itemId =>
+      $composableBuilder(column: $table.itemId, builder: (column) => column);
+}
+
+class $$SmsLogTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SmsLogTable,
+          SmsLogEntry,
+          $$SmsLogTableFilterComposer,
+          $$SmsLogTableOrderingComposer,
+          $$SmsLogTableAnnotationComposer,
+          $$SmsLogTableCreateCompanionBuilder,
+          $$SmsLogTableUpdateCompanionBuilder,
+          (
+            SmsLogEntry,
+            BaseReferences<_$AppDatabase, $SmsLogTable, SmsLogEntry>,
+          ),
+          SmsLogEntry,
+          PrefetchHooks Function()
+        > {
+  $$SmsLogTableTableManager(_$AppDatabase db, $SmsLogTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SmsLogTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SmsLogTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SmsLogTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<DateTime?> deletedAt = const Value.absent(),
+                Value<DateTime> receivedAt = const Value.absent(),
+                Value<String> message = const Value.absent(),
+                Value<String> outcome = const Value.absent(),
+                Value<String?> detail = const Value.absent(),
+                Value<String?> itemId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SmsLogCompanion(
+                id: id,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                receivedAt: receivedAt,
+                message: message,
+                outcome: outcome,
+                detail: detail,
+                itemId: itemId,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<DateTime?> deletedAt = const Value.absent(),
+                required DateTime receivedAt,
+                required String message,
+                required String outcome,
+                Value<String?> detail = const Value.absent(),
+                Value<String?> itemId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SmsLogCompanion.insert(
+                id: id,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                receivedAt: receivedAt,
+                message: message,
+                outcome: outcome,
+                detail: detail,
+                itemId: itemId,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SmsLogTable, SmsLogEntry>(table),
+                  BaseReferences<_$AppDatabase, $SmsLogTable, SmsLogEntry>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SmsLogTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SmsLogTable,
+      SmsLogEntry,
+      $$SmsLogTableFilterComposer,
+      $$SmsLogTableOrderingComposer,
+      $$SmsLogTableAnnotationComposer,
+      $$SmsLogTableCreateCompanionBuilder,
+      $$SmsLogTableUpdateCompanionBuilder,
+      (SmsLogEntry, BaseReferences<_$AppDatabase, $SmsLogTable, SmsLogEntry>),
+      SmsLogEntry,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -8747,4 +9604,6 @@ class $AppDatabaseManager {
       $$TemplatesTableTableManager(_db, _db.templates);
   $$CardSharesTableTableManager get cardShares =>
       $$CardSharesTableTableManager(_db, _db.cardShares);
+  $$SmsLogTableTableManager get smsLog =>
+      $$SmsLogTableTableManager(_db, _db.smsLog);
 }

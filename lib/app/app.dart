@@ -13,6 +13,7 @@ import '../features/summary/ui/summary_page.dart';
 import '../features/templates/ui/template_editor_page.dart';
 import '../features/templates/ui/templates_page.dart';
 import 'side_nav.dart';
+import '../features/admin/ui/sms_log_page.dart';
 
 GoRouter buildRouter({DateTime Function() clock = DateTime.now}) {
   String currentMonth() => BudgetRepository.yearMonthOf(clock());
@@ -94,6 +95,8 @@ GoRouter buildRouter({DateTime Function() clock = DateTime.now}) {
           GoRoute(path: '/accounts', builder: (_, _) => const AccountsPage()),
         ],
       ),
+      // Hidden admin page: what the bank-text endpoint received.
+      GoRoute(path: '/admin/sms', builder: (_, _) => const SmsLogPage()),
       // Old links: '/2026-11' → the budget page for that month.
       GoRoute(
         path: '/:month',

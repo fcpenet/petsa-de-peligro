@@ -69,13 +69,24 @@ const shortDate = (seconds) =>
     month: 'short', day: 'numeric', timeZone: TIME_ZONE,
   });
 
+/** Notes of the collections the bank-text import fills (see sms.js). */
+export const HOLDER_NOTE_PREFIX = 'Added from RCBC texts for ';
+
+/** 'MAY ANN P MINA' → 'May Ann' (as sms.js names collections). */
+const holderShortName = (holder) => {
+  const words = holder.trim().split(/\s+/).filter((w) => w.length > 1);
+  const kept = words.length > 2 ? words.slice(0, -1) : words;
+  return kept.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+};
+
 /**
  * The card's expenses among a month's [items]: those with nothing under
  * them (not collections or budget lines), charged to [cardId] — their own
  * account, else their line's or collection's, or, once paid, the account
- * they were actually paid from.
+ * they were actually paid from. With [holder], only what's in that
+ * supplementary cardholder's collection.
  */
-export function cardCharges(items, cardId) {
+export function cardCharges(items, cardId, holder = null) {
   const byId = new Map(items.map((i) => [i.id, i]));
   const hasChildren = new Set(
     items.filter((i) => i.parent_id && byId.has(i.parent_id)).map((i) => i.parent_id),
@@ -88,9 +99,18 @@ export function cardCharges(items, cardId) {
     }
     return null;
   };
+  const rootOf = (item) => {
+    let i = item;
+    for (let hops = 0; hops < 3 && i.parent_id && byId.has(i.parent_id); hops++) {
+      i = byId.get(i.parent_id);
+    }
+    return i;
+  };
   const order = { charged: 0, planned: 1, allotted: 1, paid: 2 };
   return items
     .filter((i) => !i.is_collection && !hasChildren.has(i.id))
+    .filter((i) => holder === null || (i.parent_id &&
+      rootOf(i).is_collection && rootOf(i).note === `${HOLDER_NOTE_PREFIX}${holder}`))
     .filter((i) =>
       ((i.status === 'paid' && i.paid_from_account_id) || accountOf(i)) === cardId)
     .sort((a, b) =>
@@ -175,7 +195,7 @@ const notFound = () =>
 for a new one.</p>`));
 
 /** Renders the card page. */
-export function renderCard({ cardName, month, months, charges }) {
+export function renderCard({ cardName, holder = null, month, months, charges }) {
   const t = cardTotals(charges);
   const i = months.indexOf(month);
   const prev = i > 0 ? months[i - 1] : null;
@@ -196,9 +216,10 @@ export function renderCard({ cardName, month, months, charges }) {
   const options = [...months].reverse().map((ym) =>
     `<option value="${ym}"${ym === month ? ' selected' : ''}>${monthLabel(ym)}</option>`,
   ).join('');
-  return page(`${cardName} · ${monthLabel(month)}`, `
-<header><h1>${escapeHtml(cardName)}</h1></header>
-<p class="sub">Charges on this card · read-only</p>
+  const heading = holder ? `${holderShortName(holder)} · ${cardName}` : cardName;
+  return page(`${heading} · ${monthLabel(month)}`, `
+<header><h1>${escapeHtml(heading)}</h1></header>
+<p class="sub">${holder ? 'Supplementary card charges' : 'Charges on this card'} · read-only</p>
 <nav>${link(prev, '‹ Earlier', 'prev')}<span class="now">${monthLabel(month)}</span>${link(next, 'Later ›', 'next')}</nav>
 ${months.length > 2 ? `<form method="get"><select name="m" aria-label="Month">${options}</select><button>Show</button></form>` : ''}
 <section class="totals">
@@ -228,7 +249,7 @@ export async function handleCard(request, env, token, fetchImpl = fetch, now = n
   try {
     const [cards, monthRows] = await query(env, fetchImpl, [
       [
-        `SELECT a.id, a.name FROM card_shares s
+        `SELECT a.id, a.name, s.holder FROM card_shares s
          JOIN accounts a ON a.id = s.account_id
          WHERE s.token = ? AND s.deleted_at IS NULL
            AND a.deleted_at IS NULL AND a.type = 'creditCard'`,
@@ -254,7 +275,8 @@ export async function handleCard(request, env, token, fetchImpl = fetch, now = n
       ? await query(env, fetchImpl, [
         [
           `SELECT id, parent_id, name, amount_cents, status, account_id,
-                  paid_from_account_id, is_collection, paid_at, charged_at, due_day
+                  paid_from_account_id, is_collection, paid_at, charged_at, due_day,
+                  note
            FROM items WHERE month_id = ? AND deleted_at IS NULL`,
           [monthId],
         ],
@@ -263,9 +285,10 @@ export async function handleCard(request, env, token, fetchImpl = fetch, now = n
 
     return html(200, renderCard({
       cardName: card.name,
+      holder: card.holder ?? null,
       month,
       months: months.length ? months : [month],
-      charges: cardCharges(items, card.id),
+      charges: cardCharges(items, card.id, card.holder ?? null),
     }));
   } catch {
     return html(502, page('Try again', `

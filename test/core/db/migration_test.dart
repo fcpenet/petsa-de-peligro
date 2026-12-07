@@ -172,4 +172,39 @@ void main() {
     final share = await AccountRepository(upgraded).createCardShare(card);
     expect(share.accountId, card);
   });
+
+  test('version 7 gains the text message log', () async {
+    final dir = Directory.systemTemp.createTempSync('petsa-v7');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/petsa.db');
+
+    final seed = AppDatabase(NativeDatabase(file));
+    await seed.customSelect('SELECT 1').get(); // creates the schema
+    await seed.close();
+    final raw = sqlite.sqlite3.open(file.path);
+    raw.execute('DROP TABLE sms_log');
+    dropColumns(raw, 'card_shares', ['holder']);
+    raw
+      ..execute('PRAGMA user_version = 7')
+      ..close();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    addTearDown(upgraded.close);
+    await upgraded
+        .into(upgraded.smsLog)
+        .insert(
+          SmsLogCompanion.insert(
+            receivedAt: DateTime(2026, 12, 8),
+            message: 'x',
+            outcome: 'ignored',
+          ),
+        );
+    expect(await upgraded.select(upgraded.smsLog).get(), hasLength(1));
+    // Card links gain a cardholder.
+    final card = await AccountRepository(upgraded)
+        .createAccount(name: 'RCBC', type: AccountType.creditCard);
+    final share = await AccountRepository(upgraded)
+        .createCardShare(card, holder: 'MAY ANN P MINA');
+    expect(share.holder, 'MAY ANN P MINA');
+  });
 }

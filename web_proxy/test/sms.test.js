@@ -154,3 +154,55 @@ test('uses when the text arrived for the year', async () => {
     env, turso.impl, new Date('2027-01-03T00:00:00Z'));
   assert.equal((await res.json()).month, '2026-12');
 });
+
+/** The sms_log rows a fake Turso was asked to write. */
+const logged = (turso) =>
+  turso.calls
+    .flatMap((c) => c.requests)
+    .filter((r) => r.type === 'execute' && r.stmt.sql.includes('INSERT INTO sms_log'))
+    .map((r) => r.stmt.args.map((a) => a.value ?? null));
+
+test('each authorised request is logged with what happened', async () => {
+  let turso = fakeTurso();
+  await handleSms(post({ text: TEXT }), env, turso.impl, DEC_7);
+  let [row] = logged(turso);
+  // id, updated_at, received_at, message, outcome, detail, item_id
+  assert.equal(row[3], TEXT);
+  assert.equal(row[4], 'added');
+  assert.equal(row[5], 'S&R MEMBERSHIP FORT · ₱9359.00 · 2026-12');
+  assert.ok(row[6]);
+
+  turso = fakeTurso({ added: 0 });
+  await handleSms(post({ text: TEXT }), env, turso.impl, DEC_7);
+  [row] = logged(turso);
+  assert.equal(row[4], 'duplicate');
+  assert.equal(row[6], null);
+
+  turso = fakeTurso();
+  await handleSms(post({ text: '' }), env, turso.impl, DEC_7);
+  [row] = logged(turso);
+  assert.equal(row[4], 'ignored');
+  assert.match(row[5], /empty text/);
+
+  turso = fakeTurso();
+  await handleSms(post({ text: 'Hello' }), env, turso.impl, DEC_7);
+  assert.equal(logged(turso)[0][3], 'Hello');
+});
+
+test('requests without the key are never logged', async () => {
+  const turso = fakeTurso();
+  await handleSms(post({ text: TEXT }, 'wrong'), env, turso.impl, DEC_7);
+  assert.equal(turso.calls.length, 0);
+});
+
+test('a log that cannot be written does not lose the charge', async () => {
+  const base = fakeTurso();
+  const impl = async (url, init) => {
+    if (init.body.includes('INSERT INTO sms_log')) {
+      return new Response('no such table', { status: 400 });
+    }
+    return base.impl(url, init);
+  };
+  const res = await handleSms(post({ text: TEXT }), env, impl, DEC_7);
+  assert.equal((await res.json()).added, true);
+});
