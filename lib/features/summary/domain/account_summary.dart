@@ -88,19 +88,21 @@ class MonthSummary {
   final int hiddenCount;
 }
 
-/// The day an expense counts on for a date range: its payment date once
-/// paid, its charge date while charged to a card, otherwise its due day in
+/// The day an expense counts on for a date range: the day it was charged
+/// to a card (also once the bill is paid, so a range can match a card
+/// statement), else its payment date once paid, otherwise its due day in
 /// its month ([yearMonth], e.g. '2026-11'), or the 1st when it has no due
-/// day. Due days past the month's end (31 in
-/// February) fall on its last day.
+/// day. Due days past the month's end (31 in February) fall on its last
+/// day.
 DateTime itemDate(BudgetItem item, String yearMonth) {
+  final chargedAt = item.chargedAt;
+  if ((item.status == ItemStatus.charged || item.status == ItemStatus.paid) &&
+      chargedAt != null) {
+    return DateTime(chargedAt.year, chargedAt.month, chargedAt.day);
+  }
   final paidAt = item.paidAt;
   if (item.status == ItemStatus.paid && paidAt != null) {
     return DateTime(paidAt.year, paidAt.month, paidAt.day);
-  }
-  final chargedAt = item.chargedAt;
-  if (item.status == ItemStatus.charged && chargedAt != null) {
-    return DateTime(chargedAt.year, chargedAt.month, chargedAt.day);
   }
   final [year, month] = [for (final p in yearMonth.split('-')) int.parse(p)];
   final lastDay = DateTime(year, month + 1, 0).day;

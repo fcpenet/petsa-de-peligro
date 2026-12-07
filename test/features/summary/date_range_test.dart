@@ -15,6 +15,7 @@ final _t = DateTime(2026, 11, 1);
 BudgetItem item({
   ItemStatus status = ItemStatus.planned,
   DateTime? paidAt,
+  DateTime? chargedAt,
   int? dueDay,
 }) => BudgetItem(
   id: 'x',
@@ -25,6 +26,7 @@ BudgetItem item({
   kind: ItemKind.expense,
   status: status,
   paidAt: paidAt,
+  chargedAt: chargedAt,
   dueDay: dueDay,
   sortOrder: 0,
   isCollection: false,
@@ -39,6 +41,30 @@ void main() {
           '2026-11',
         ),
         DateTime(2026, 12, 2),
+      );
+    });
+
+    test('card charges: the charge day, also once the bill is paid', () {
+      expect(
+        itemDate(
+          item(
+            status: ItemStatus.charged,
+            chargedAt: DateTime(2026, 11, 27, 15),
+          ),
+          '2026-11',
+        ),
+        DateTime(2026, 11, 27),
+      );
+      expect(
+        itemDate(
+          item(
+            status: ItemStatus.paid,
+            chargedAt: DateTime(2026, 11, 27, 15),
+            paidAt: DateTime(2026, 12, 20),
+          ),
+          '2026-11',
+        ),
+        DateTime(2026, 11, 27),
       );
     });
 
@@ -107,6 +133,33 @@ void main() {
       // Unpaid with no due day count on Nov 1: outside.
       expect(named(s, 'RCBC Card').items.map((i) => i.name), ['Cats']);
       expect(named(s, 'BPI').items.map((i) => i.name), ['Rent']); // not QR
+    });
+
+    test('a card statement period goes by charge date', () async {
+      final electric = ids.items['Electric']!; // RCBC Card
+      await repo.setStatus(
+        electric,
+        ItemStatus.charged,
+        chargedAt: DateTime(2026, 11, 27, 15),
+      );
+      // The bill is paid after the statement closes.
+      await repo.setStatus(
+        electric,
+        ItemStatus.paid,
+        paidAt: DateTime(2026, 12, 20),
+      );
+      final statement = await between(
+        DateTime(2026, 11, 16),
+        DateTime(2026, 12, 15),
+      );
+      expect(named(statement, 'RCBC Card').items.map((i) => i.name), [
+        'Electric',
+      ]);
+      final next = await between(DateTime(2026, 12, 16), DateTime(2027, 1, 15));
+      expect(
+        [...next.cards.accounts].where((a) => a.account.name == 'RCBC Card'),
+        isEmpty,
+      );
     });
 
     test('spans months', () async {

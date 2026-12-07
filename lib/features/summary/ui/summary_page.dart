@@ -83,11 +83,14 @@ class SummaryPage extends ConsumerWidget {
                 ),
               ),
         actions: [
-          IconButton(
-            key: const Key('summary-range'),
-            tooltip: 'Choose dates',
-            icon: const Icon(Icons.date_range),
-            onPressed: () => _pickRange(context),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: TextButton.icon(
+              key: const Key('summary-range'),
+              onPressed: () => _pickRange(context),
+              icon: const Icon(Icons.date_range),
+              label: Text(range == null ? 'Dates' : 'Change'),
+            ),
           ),
         ],
       ),
@@ -158,8 +161,10 @@ class _RangeBody extends ConsumerWidget {
       dateOf: (i) => itemDate(i, yearMonthOf[i.monthId]!),
       emptyText: 'Nothing paid or due in these dates.',
       note:
-          'Paid expenses count on their payment date; unpaid ones on their '
-          'due day, or the 1st of their month if they have none.',
+          'Card charges count on the day they were charged, paid or not, so '
+          'a statement period matches the bill. Other paid expenses count on '
+          'their payment date; unpaid ones on their due day, or the 1st of '
+          'their month.',
     );
   }
 }
