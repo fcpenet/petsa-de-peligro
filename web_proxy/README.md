@@ -44,6 +44,31 @@ The script runs the tests, builds, checks that no Turso token ended up in
    tag** into `ACCESS_AUD`.
 6. Deploy again so the function picks up the settings.
 
+## Card pages (no login)
+
+A credit card can have a read-only page for a supplementary cardholder,
+served by `functions/card/[token].js` at `/card/<token>`. The owner creates,
+replaces or turns off the link in the app (Accounts → the card → Card page).
+The function looks the token up in `card_shares`, runs fixed SELECTs for that
+one card, and returns plain HTML: the card's charges for a month, with links
+to other months. Nothing on it can change data. A wrong or turned-off link
+gets a 404.
+
+For the page to open without a login, Access must skip that path:
+
+1. Zero Trust → Access → Applications → **Add an application** →
+   **Self-hosted**.
+2. Name it e.g. `petsa card pages`. Add the public hostname `petsa.pages.dev`
+   with path `card/*` (and the same for your custom domain if you add one).
+3. Add a policy with **Action: Bypass** and **Include: Everyone**.
+4. Save. A path-specific application takes precedence over the one covering
+   the whole site, so only `/card/*` is opened; the app and `/v3/pipeline`
+   still require the login.
+
+The function uses the same `TURSO_URL` and `TURSO_TOKEN` secrets as the
+proxy, so no new settings are needed. The `card_shares` table is created
+the next time the app opens (schema version 7).
+
 ## Notes
 
 - When the Access session expires, the app's database calls fail until you

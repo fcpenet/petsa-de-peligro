@@ -57,4 +57,49 @@ void main() {
     expect(find.text('Archived'), findsOneWidget);
     await closeApp(tester, db);
   });
+
+  group('card page', () {
+    Future<NovemberIds> openCard(WidgetTester tester, String name) async {
+      final ids = await seedNovember(db);
+      await pumpApp(tester, db, location: '/accounts');
+      await tester.tap(find.byKey(ValueKey('account-${ids.accounts[name]}')));
+      await tester.pumpAndSettle();
+      return ids;
+    }
+
+    Future<void> tapKey(WidgetTester tester, String key) async {
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('create, replace and turn off a link', (tester) async {
+      final ids = await openCard(tester, 'JCB');
+      final jcb = ids.accounts['JCB']!;
+      expect(find.byKey(const Key('share-link')), findsNothing);
+
+      await tapKey(tester, 'share-create');
+      final first = (await repo.cardShare(jcb))!;
+      expect(
+        tester.widget<SelectableText>(find.byKey(const Key('share-link'))).data,
+        endsWith('/card/${first.token}'),
+      );
+
+      await tapKey(tester, 'share-replace');
+      final second = (await repo.cardShare(jcb))!;
+      expect(second.token, isNot(first.token));
+      expect(find.textContaining('old one no longer works'), findsOneWidget);
+
+      await tapKey(tester, 'share-revoke');
+      expect(await repo.cardShare(jcb), isNull);
+      expect(find.byKey(const Key('share-create')), findsOneWidget);
+      await closeApp(tester, db);
+    });
+
+    testWidgets('only credit cards offer a card page', (tester) async {
+      await openCard(tester, 'Cash');
+      expect(find.byKey(const Key('card-share')), findsNothing);
+      await closeApp(tester, db);
+    });
+  });
 }

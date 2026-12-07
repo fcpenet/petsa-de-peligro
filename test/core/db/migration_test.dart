@@ -151,4 +151,25 @@ void main() {
     );
     expect((await r.item(netflix)).chargedAt, DateTime(2026, 11, 9));
   });
+
+  test('version 6 gains card pages', () async {
+    final dir = Directory.systemTemp.createTempSync('petsa-v6');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/petsa.db');
+
+    final seed = AppDatabase(NativeDatabase(file));
+    final card = await AccountRepository(seed)
+        .createAccount(name: 'JCB', type: AccountType.creditCard);
+    await seed.close();
+    final raw = sqlite.sqlite3.open(file.path);
+    raw
+      ..execute('DROP TABLE card_shares')
+      ..execute('PRAGMA user_version = 6')
+      ..close();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    addTearDown(upgraded.close);
+    final share = await AccountRepository(upgraded).createCardShare(card);
+    expect(share.accountId, card);
+  });
 }

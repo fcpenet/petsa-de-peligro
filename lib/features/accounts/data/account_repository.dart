@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:drift/drift.dart';
 
 import '../../../core/db/database.dart';
@@ -110,4 +113,73 @@ class AccountRepository {
 
   Stream<List<Account>> watchAccounts({bool includeArchived = false}) =>
       _activeAccounts(includeArchived: includeArchived).watch();
+
+  // ------------------------------------------------------------ card pages
+
+  /// The card's no-login link, if it has one turned on.
+  Stream<CardShare?> watchCardShare(String accountId) =>
+      _cardShare(accountId).watchSingleOrNull();
+
+  Future<CardShare?> cardShare(String accountId) =>
+      _cardShare(accountId).getSingleOrNull();
+
+  SimpleSelectStatement<$CardSharesTable, CardShare> _cardShare(
+    String accountId,
+  ) =>
+      _db.select(_db.cardShares)
+        ..where((s) => s.accountId.equals(accountId) & s.deletedAt.isNull());
+
+  /// Turns on a no-login link for the credit card [accountId], replacing
+  /// (and so turning off) any link it had.
+  Future<CardShare> createCardShare(String accountId) async {
+    final account = await (_db.select(
+      _db.accounts,
+    )..where((a) => a.id.equals(accountId) & a.deletedAt.isNull())).getSingle();
+    if (account.type != AccountType.creditCard) {
+      throw ArgumentError.value(accountId, 'accountId', 'not a credit card');
+    }
+    return _db.transaction(() async {
+      await revokeCardShare(accountId);
+      return _db
+          .into(_db.cardShares)
+          .insertReturning(
+            CardSharesCompanion.insert(
+              accountId: accountId,
+              token: newShareToken(),
+            ),
+          );
+    });
+  }
+
+  /// Turns the card's no-login link off. Its link stops working at once.
+  Future<void> revokeCardShare(String accountId) {
+    final now = DateTime.now();
+    return (_db.update(_db.cardShares)
+          ..where((s) => s.accountId.equals(accountId) & s.deletedAt.isNull()))
+        .write(
+          CardSharesCompanion(deletedAt: Value(now), updatedAt: Value(now)),
+        );
+  }
+}
+
+/// 32 random bytes, URL-safe: the secret part of a card page link.
+String newShareToken([Random? random]) {
+  final r = random ?? Random.secure();
+  final bytes = List<int>.generate(32, (_) => r.nextInt(256));
+  return base64Url.encode(bytes).replaceAll('=', '');
+}
+
+/// The public address of a card page.
+///
+/// On the web it's the site the app runs on; elsewhere [fallbackOrigin].
+String cardShareUrl(
+  String token, {
+  Uri? base,
+  String fallbackOrigin = 'https://petsa.pages.dev',
+}) {
+  final b = base ?? Uri.base;
+  final origin = b.scheme == 'http' || b.scheme == 'https'
+      ? b.origin
+      : fallbackOrigin;
+  return '$origin/card/$token';
 }

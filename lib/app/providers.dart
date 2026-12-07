@@ -57,6 +57,12 @@ final templatesProvider = StreamProvider<List<TemplateRow>>(
   (ref) => ref.watch(templateRepositoryProvider).watchTemplates(),
 );
 
+/// A credit card's no-login link, when turned on.
+final cardShareProvider = StreamProvider.family<CardShare?, String>(
+  (ref, accountId) =>
+      ref.watch(accountRepositoryProvider).watchCardShare(accountId),
+);
+
 final institutionsProvider = StreamProvider<List<Institution>>(
   (ref) => ref.watch(accountRepositoryProvider).watchInstitutions(),
 );

@@ -1,10 +1,12 @@
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/db/database.dart';
 import '../../../core/ui/adaptive.dart';
+import '../data/account_repository.dart';
 
 const accountTypeLabels = {
   AccountType.bank: 'Bank account',
@@ -156,8 +158,135 @@ class _AccountFormState extends ConsumerState<AccountForm> {
             value: _archived,
             onChanged: (v) => setState(() => _archived = v),
           ),
+          if (widget.existing!.type == AccountType.creditCard &&
+              _type == AccountType.creditCard) ...[
+            const Divider(height: 24),
+            CardShareSection(accountId: widget.existing!.id),
+          ],
         ],
       ],
     ),
   );
+}
+
+/// Turns a no-login page for this card on or off, e.g. for a supplementary
+/// cardholder: they see the card's charges month by month and can't change
+/// anything.
+class CardShareSection extends ConsumerStatefulWidget {
+  const CardShareSection({super.key, required this.accountId});
+
+  final String accountId;
+
+  @override
+  ConsumerState<CardShareSection> createState() => _CardShareSectionState();
+}
+
+class _CardShareSectionState extends ConsumerState<CardShareSection> {
+  bool _busy = false;
+
+  AccountRepository get _repo => ref.read(accountRepositoryProvider);
+
+  Future<void> _run(Future<void> Function() action, String done) async {
+    setState(() => _busy = true);
+    try {
+      await action();
+      _toast(done);
+    } catch (e) {
+      _toast('Could not save: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _copy(String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    _toast('Link copied');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final share = ref.watch(cardShareProvider(widget.accountId)).value;
+    final url = share == null ? null : cardShareUrl(share.token);
+    return Column(
+      key: const Key('card-share'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Card page', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text(
+          url == null
+              ? 'Share this card’s charges with a supplementary cardholder. '
+                    'Anyone with the link can see them, month by month, '
+                    'without logging in; nobody can change anything there.'
+              : 'Anyone with this link can see this card’s charges without '
+                    'logging in. Turn it off or replace it if it was shared '
+                    'by mistake.',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        if (url == null)
+          OutlinedButton.icon(
+            key: const Key('share-create'),
+            onPressed: _busy
+                ? null
+                : () => _run(
+                    () => _repo.createCardShare(widget.accountId),
+                    'Card page link created',
+                  ),
+            icon: const Icon(Icons.link),
+            label: const Text('Create a link'),
+          )
+        else ...[
+          SelectableText(
+            url,
+            key: const Key('share-link'),
+            style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              FilledButton.tonalIcon(
+                key: const Key('share-copy'),
+                onPressed: () => _copy(url),
+                icon: const Icon(Icons.copy),
+                label: const Text('Copy link'),
+              ),
+              TextButton.icon(
+                key: const Key('share-replace'),
+                onPressed: _busy
+                    ? null
+                    : () => _run(
+                        () => _repo.createCardShare(widget.accountId),
+                        'New link created; the old one no longer works',
+                      ),
+                icon: const Icon(Icons.autorenew),
+                label: const Text('New link'),
+              ),
+              TextButton.icon(
+                key: const Key('share-revoke'),
+                onPressed: _busy
+                    ? null
+                    : () => _run(
+                        () => _repo.revokeCardShare(widget.accountId),
+                        'Card page turned off',
+                      ),
+                icon: const Icon(Icons.link_off),
+                label: const Text('Turn off'),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
 }

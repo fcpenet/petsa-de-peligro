@@ -134,3 +134,12 @@ class Templates extends Table with SyncColumns {
   TextColumn get name => text().withLength(min: 1, max: 80)();
   TextColumn get payload => text()();
 }
+
+/// A no-login link to a credit card's page (for a supplementary
+/// cardholder): read-only, that card only. [token] is the secret part of
+/// the link; deleting the row ([SyncColumns.deletedAt]) turns the link off.
+class CardShares extends Table with SyncColumns {
+  TextColumn get accountId => text().references(Accounts, #id)();
+  TextColumn get token => text().unique()();
+  DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
+}

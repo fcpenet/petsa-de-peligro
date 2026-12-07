@@ -17,6 +17,7 @@ part 'database.g.dart';
     Items,
     Transfers,
     Templates,
+    CardShares,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -26,7 +27,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.open() => AppDatabase(defaultExecutor());
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -49,6 +50,7 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(transfers);
       }
       if (from < 6) await m.addColumn(items, items.chargedAt);
+      if (from < 7) await m.createTable(cardShares);
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
