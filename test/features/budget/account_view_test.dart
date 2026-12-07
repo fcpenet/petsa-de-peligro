@@ -29,6 +29,24 @@ void main() {
   });
 
   group('side menu (desktop)', () {
+    testWidgets('Budget shows the month\'s total remaining', (tester) async {
+      await pumpApp(tester, db);
+      final total = find.descendant(
+        of: find.byKey(const Key('nav-budget-remaining')),
+        matching: find.byType(Text),
+      );
+      // The same as the pinned bar, and the accounts under it add up to it:
+      // UB 9,000 + Cash 1,651 + RCBC 6,000 + BPI 280.
+      expect(tester.widget<Text>(total).data, '₱16,931.00');
+      expect(leftToPay(tester), '₱16,931.00');
+
+      await BudgetRepository(db)
+          .setStatus(ids.items['Pru']!, ItemStatus.allotted);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(total).data, '₱14,931.00');
+      await closeApp(tester, db);
+    });
+
     testWidgets('lists the accounts under Budget with what is left', (
       tester,
     ) async {

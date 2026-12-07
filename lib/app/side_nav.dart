@@ -65,6 +65,9 @@ class SideNav extends StatelessWidget {
                 label: d.label,
                 selected: i == selectedIndex && selectedAccount == null,
                 highlighted: i == selectedIndex,
+                trailing: d.path == 'budget' && budgetMonth != null
+                    ? _BudgetRemaining(yearMonth: budgetMonth)
+                    : null,
                 onTap: () => onSelect(i),
               ),
               if (d.path == 'budget' && budgetMonth != null)
@@ -135,11 +138,19 @@ class _NavTile extends StatelessWidget {
   }
 }
 
-/// What's left to pay per account in a month, plus account-less collections.
+/// What's remaining (no money set aside yet) per account in a month, plus
+/// account-less collections, and in all.
 class AccountLeft {
-  AccountLeft({required this.byAccount, required this.collectionsLeft});
+  AccountLeft({
+    required this.byAccount,
+    required this.collectionsLeft,
+    required this.totalCents,
+  });
 
   final Map<String, int> byAccount;
+
+  /// The month's Remaining, as on the Budget page.
+  final int totalCents;
 
   /// Null when the month has no account-less collections.
   final int? collectionsLeft;
@@ -164,10 +175,40 @@ AccountLeft accountLeftFor(List<BudgetItem> items) {
         ?key: value.unallottedCents,
     },
     collectionsLeft: loose.isEmpty ? null : unpaid,
+    totalCents: totals.plannedCents + totals.chargedCents,
   );
 }
 
-/// The accounts listed under Budget, with what's left to pay in each.
+Widget _navAmount(BuildContext context, int? cents) =>
+    cents == null || cents == 0
+    ? const SizedBox.shrink()
+    : Text(
+        formatPeso(cents),
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+      );
+
+/// The month's Remaining, beside Budget in the side nav.
+class _BudgetRemaining extends ConsumerWidget {
+  const _BudgetRemaining({required this.yearMonth});
+
+  final String yearMonth;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final month = ref.watch(monthProvider(yearMonth)).value;
+    final items = month == null
+        ? null
+        : ref.watch(itemsProvider(month.id)).value;
+    if (items == null) return const SizedBox.shrink();
+    return KeyedSubtree(
+      key: const Key('nav-budget-remaining'),
+      child: _navAmount(context, accountLeftFor(items).totalCents),
+    );
+  }
+}
+
+/// The accounts listed under Budget, with what's remaining in each.
 class BudgetAccountsNav extends ConsumerWidget {
   const BudgetAccountsNav({
     super.key,
@@ -197,13 +238,7 @@ class BudgetAccountsNav extends ConsumerWidget {
         if (!a.archived || used.contains(a.id)) a,
     ];
     final left = accountLeftFor(items);
-    Widget amount(int? cents) => cents == null || cents == 0
-        ? const SizedBox.shrink()
-        : Text(
-            formatPeso(cents),
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-          );
+    Widget amount(int? cents) => _navAmount(context, cents);
 
     return Column(
       key: const Key('nav-accounts-list'),
