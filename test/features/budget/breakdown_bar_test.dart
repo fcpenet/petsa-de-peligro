@@ -81,6 +81,46 @@ void main() {
     await closeApp(tester, db);
   });
 
+  testWidgets('a card shows what is charged and unpaid', (tester) async {
+    await pumpApp(tester, db);
+    // Nothing charged yet: the month view leaves it out.
+    expect(find.byKey(const Key('breakdown-charged')), findsNothing);
+
+    await tester.tap(
+      find.byKey(Key('nav-account-${ids.accounts['RCBC Card']}')),
+    );
+    await tester.pumpAndSettle();
+    // A card always shows it.
+    expect(text(tester, 'breakdown-charged'), '₱0.00');
+    expect(text(tester, 'breakdown-paid'), '₱3,000.00'); // Cats
+
+    await BudgetRepository(db)
+        .setStatus(ids.items['Electric']!, ItemStatus.charged);
+    await tester.pumpAndSettle();
+    expect(text(tester, 'breakdown-charged'), '₱6,000.00');
+    expect(text(tester, 'stat-Remaining'), '₱6,000.00'); // the bill to pay
+
+    // And the month view shows it once something is charged.
+    await tester.tap(find.byKey(const Key('nav-budget')));
+    await tester.pumpAndSettle();
+    expect(text(tester, 'breakdown-charged'), '₱6,000.00');
+    await closeApp(tester, db);
+  });
+
+  testWidgets('a card fits a phone with all four figures', (tester) async {
+    await BudgetRepository(db)
+        .setStatus(ids.items['Electric']!, ItemStatus.charged);
+    await pumpApp(
+      tester,
+      db,
+      size: const Size(360, 720),
+      location: '/budget/2026-11?account=${ids.accounts['RCBC Card']}',
+    );
+    expect(find.byKey(const Key('breakdown-charged')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await closeApp(tester, db);
+  });
+
   testWidgets('fits a phone', (tester) async {
     await pumpApp(tester, db, size: const Size(360, 720));
     expect(find.byKey(const Key('breakdown')), findsOneWidget);

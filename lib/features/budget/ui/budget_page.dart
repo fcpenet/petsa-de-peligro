@@ -629,6 +629,7 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
           : focusCollections
           ? Breakdown.ofLeaves(scopeLeaves)
           : Breakdown.ofMonth(totals),
+      isCard: focusAccount?.type == AccountType.creditCard,
       scope: focusAccount?.name ?? (focusCollections ? 'Collections' : null),
       leaves: scopeLeaves,
       showCharged:
@@ -1132,9 +1133,13 @@ class _Headline extends StatelessWidget {
 /// Budget, allotted and paid under "Remaining", over a thin bar that
 /// splits the budget by status.
 class _BreakdownRow extends StatelessWidget {
-  const _BreakdownRow(this.breakdown);
+  const _BreakdownRow(this.breakdown, {this.showCharged = false});
 
   final Breakdown breakdown;
+
+  /// Also shows what's charged to cards and not paid yet (for a card, or
+  /// whenever something is charged).
+  final bool showCharged;
 
   @override
   Widget build(BuildContext context) {
@@ -1171,15 +1176,18 @@ class _BreakdownRow extends StatelessWidget {
                   ),
                 ],
               ),
-              Text(
-                formatPeso(cents),
-                key: Key('breakdown-$key'),
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  formatPeso(cents),
+                  key: Key('breakdown-$key'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                  maxLines: 1,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
             ],
           ),
@@ -1192,7 +1200,8 @@ class _BreakdownRow extends StatelessWidget {
         message:
             'Remaining = budget − allotted − paid: expenses with no money '
             'set aside yet (${formatPeso(b.plannedCents)} planned'
-            '${b.chargedCents > 0 ? ', ${formatPeso(b.chargedCents)} charged to cards' : ''}).',
+            '${b.chargedCents > 0 ? ', ${formatPeso(b.chargedCents)} charged to cards' : ''}). '
+            'Charged is bought on a card with the bill not paid yet.',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1228,6 +1237,13 @@ class _BreakdownRow extends StatelessWidget {
                   b.allottedCents,
                   ItemStatus.allotted,
                 ),
+                if (showCharged || b.chargedCents > 0)
+                  stat(
+                    'charged',
+                    'Charged',
+                    b.chargedCents,
+                    ItemStatus.charged,
+                  ),
                 stat('paid', 'Paid', b.paidCents, ItemStatus.paid),
               ],
             ),
@@ -1785,6 +1801,7 @@ class _LeftToPayBar extends StatelessWidget {
     this.onSearching,
     this.onJump,
     required this.breakdown,
+    this.isCard = false,
     required this.scope,
     required this.leaves,
     required this.showCharged,
@@ -1811,6 +1828,9 @@ class _LeftToPayBar extends StatelessWidget {
 
   /// No money set aside yet (see [Breakdown.remainingCents]).
   int get leftCents => breakdown.remainingCents;
+
+  /// The account shown is a credit card.
+  final bool isCard;
 
   /// The account shown, or null for the whole month.
   final String? scope;
@@ -1926,7 +1946,7 @@ class _LeftToPayBar extends StatelessWidget {
                       ),
                   ],
                 ),
-                _BreakdownRow(breakdown),
+                _BreakdownRow(breakdown, showCharged: isCard),
                 if (filtering && showFilter)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
