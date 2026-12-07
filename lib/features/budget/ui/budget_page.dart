@@ -12,6 +12,7 @@ import '../../accounts/ui/account_form.dart';
 import '../../templates/ui/template_widgets.dart';
 import '../data/budget_repository.dart';
 import '../domain/breakdown.dart';
+import '../domain/imported.dart';
 import '../domain/budget_calculator.dart';
 import '../domain/item_tree.dart';
 import '../domain/status_filter.dart';
@@ -759,7 +760,7 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
         // is a few dozen rows.
         scrollCacheExtent: const ScrollCacheExtent.pixels(20000),
         children: [
-          if (items.isEmpty && incomes.isEmpty)
+          if (onlyImported(items) && incomes.isEmpty)
             EmptyMonthBanner(month: widget.month, onMessage: _toast),
           _SummaryCard(totals: totals),
           if (moves.isNotEmpty && movesKey != _dismissedMoves)

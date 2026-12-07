@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../../core/db/database.dart';
 import '../../budget/data/budget_repository.dart';
 import '../domain/month_template.dart';
+import '../../budget/domain/imported.dart';
 
 /// Saves month layouts as templates and starts new months from them.
 class TemplateRepository {
@@ -172,16 +175,35 @@ class TemplateRepository {
   }
 
   /// One read to check the month and accounts, then one atomic batch.
+  ///
+  /// A month that only holds what bank texts added counts as empty; a
+  /// template collection that matches one of those (same note) isn't
+  /// added again, it gives the existing one its budget instead.
   Future<int> _apply(MonthTemplate template, String monthId) async {
+    // An imported collection, or something in one (up to two levels).
+    String imported([String t = 'items']) =>
+        '$t.is_collection = 1 AND $t.parent_id IS NULL AND $t.note LIKE ?2';
     final (counts, accounts) = await (
       _db
           .customSelect(
             'SELECT '
-            '(SELECT COUNT(*) FROM items WHERE month_id = ?1 '
-            'AND deleted_at IS NULL) AS items, '
+            '(SELECT COUNT(*) FROM items i WHERE i.month_id = ?1 '
+            'AND i.deleted_at IS NULL AND i.id NOT IN ('
+            '  SELECT id FROM items WHERE month_id = ?1 AND ${imported()}'
+            '  UNION SELECT c.id FROM items c JOIN items p ON p.id = c.parent_id'
+            '    WHERE p.month_id = ?1 AND ${imported('p')}'
+            '  UNION SELECT g.id FROM items g JOIN items c ON c.id = g.parent_id'
+            '    JOIN items p ON p.id = c.parent_id'
+            '    WHERE p.month_id = ?1 AND ${imported('p')})) AS items, '
             '(SELECT COUNT(*) FROM incomes WHERE month_id = ?1 '
-            'AND deleted_at IS NULL) AS incomes',
-            variables: [Variable.withString(monthId)],
+            'AND deleted_at IS NULL) AS incomes, '
+            "(SELECT json_group_array(json_object('id', id, 'note', note, "
+            "'amount', amount_cents)) FROM items WHERE month_id = ?1 "
+            'AND deleted_at IS NULL AND ${imported()}) AS imported',
+            variables: [
+              Variable.withString(monthId),
+              Variable.withString('$importedCollectionNotePrefix%'),
+            ],
             readsFrom: {_db.items, _db.incomes},
           )
           .getSingle(),
@@ -194,6 +216,13 @@ class TemplateRepository {
         'This month already has entries. Templates only fill empty months.',
       );
     }
+    final importedByNote = {
+      for (final c in jsonDecode(counts.read<String>('imported')) as List)
+        (c as Map<String, Object?>)['note']! as String: (
+          id: c['id']! as String,
+          amountCents: c['amount']! as int,
+        ),
+    };
 
     // Accounts that were archived or removed since the template was saved.
     final usable = {for (final a in accounts) a.id};
@@ -221,6 +250,19 @@ class TemplateRepository {
       }
 
       for (final top in template.items) {
+        if (importedByNote[top.note] case final existing?) {
+          if (existing.amountCents == 0 && top.amountCents > 0) {
+            b.update(
+              _db.items,
+              ItemsCompanion(
+                amountCents: Value(top.amountCents),
+                updatedAt: Value(DateTime.now()),
+              ),
+              where: (i) => i.id.equals(existing.id),
+            );
+          }
+          continue;
+        }
         final parent = row(top);
         b.insert(_db.items, parent);
         for (final child in top.children) {

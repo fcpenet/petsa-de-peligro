@@ -55,3 +55,4 @@ app.*.map.json
 web_proxy/node_modules/
 .wrangler/
 web_proxy/.wrangler/
+.env.sms.local

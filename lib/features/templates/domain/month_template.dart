@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../core/db/database.dart';
+import '../../budget/domain/imported.dart';
 
 /// An item in a template. Amounts, accounts and structure only: applied
 /// items always start allotted with no payment date.
@@ -191,7 +192,8 @@ MonthTemplate templateFromMonth({
     items: [
       for (final top in live.where((i) => i.parentId == null))
         convert(top, [
-          if (includeSubExpenses)
+          // Charges bank texts added are this month's, never a plan.
+          if (includeSubExpenses && !isImportedCollection(top))
             for (final c in live.where((c) => c.parentId == top.id))
               convert(c, const []),
         ]),

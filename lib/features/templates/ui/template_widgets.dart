@@ -6,6 +6,7 @@ import '../../../app/providers.dart';
 import '../../../core/db/database.dart';
 import '../../../core/ui/adaptive.dart';
 import '../../budget/data/budget_repository.dart';
+import '../../budget/domain/imported.dart';
 
 /// Templates menu for a month: new template, save the month, fill it,
 /// and a link to the Templates page.
@@ -24,7 +25,8 @@ class TemplatesMenu extends ConsumerWidget {
     final templates = ref.watch(templatesProvider).value ?? const [];
     final items = ref.watch(itemsProvider(month.id)).value ?? const [];
     final incomes = ref.watch(incomesProvider(month.id)).value ?? const [];
-    final monthIsEmpty = items.isEmpty && incomes.isEmpty;
+    // What bank texts added doesn't stop a month from being started.
+    final monthIsEmpty = onlyImported(items) && incomes.isEmpty;
     final repo = ref.read(templateRepositoryProvider);
 
     Future<void> run(Future<String?> Function() action) async {

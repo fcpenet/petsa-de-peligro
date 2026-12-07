@@ -69,6 +69,35 @@ The function uses the same `TURSO_URL` and `TURSO_TOKEN` secrets as the
 proxy, so no new settings are needed. The `card_shares` table is created
 the next time the app opens (schema version 7).
 
+## Supplementary charges from bank texts
+
+`functions/api/sms.js` (POST `/api/sms`) adds supplementary-card charges
+from RCBC texts ("Your supplementary, … has spent PHP… at … on MM/DD
+h:mmAM"). Each becomes a **Charged** expense named after the store, inside
+that month's "Supplementary · <name>" collection on the card; the month
+and collection are created when missing, and the same text twice is added
+once. A month holding only these still counts as empty for templates.
+
+Settings (secrets):
+
+```sh
+npx wrangler pages secret put SMS_TOKEN --project-name petsa   # see .env.sms.local
+npx wrangler pages secret put SMS_CARDS --project-name petsa   # 1104=RCBC Card
+```
+
+Access must let `/api/sms` through: add `api/sms` to the Bypass application
+used for `card/*`. The endpoint checks `Authorization: Bearer <SMS_TOKEN>`
+instead.
+
+iPhone Shortcut (Shortcuts → Automation → New → **Message**):
+
+1. Sender: **RCBC Credit**; Message contains: **supplementary**; choose
+   **Run Immediately**.
+2. Action **Get Contents of URL**: `https://petsa.pages.dev/api/sms`,
+   Method **POST**, Header `Authorization` = `Bearer <SMS_TOKEN>`,
+   Request Body **JSON** with `text` = *Shortcut Input* (the message).
+3. Optional: **Show Notification** with the result.
+
 ## Notes
 
 - When the Access session expires, the app's database calls fail until you
