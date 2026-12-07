@@ -265,6 +265,35 @@ void main() {
       await closeApp(tester, db);
     });
 
+    testWidgets('the date picker sits in the content, on desktop and phone', (
+      tester,
+    ) async {
+      for (final size in [desktop, phone]) {
+        await pumpApp(tester, db, size: size, location: '/summary/2026-11');
+        final button = tester.getRect(find.byKey(const Key('summary-range')));
+        final cards = tester.getRect(find.byKey(const Key('summary-cards')));
+        // Beside the cards, not off in the far corner of a wide screen.
+        expect(
+          button.right,
+          lessThanOrEqualTo(cards.right + 1),
+          reason: '$size',
+        );
+        expect(button.top, lessThan(cards.top), reason: '$size');
+        expect(find.text('Whole month'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.tap(find.byKey(const Key('summary-range')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Change dates'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('summary-coverage'))).data,
+        'Nov 1, 2026 – Nov 30, 2026',
+      );
+      await closeApp(tester, db);
+    });
+
     testWidgets('a narrow range shows only what falls in it', (tester) async {
       await pumpApp(
         tester,

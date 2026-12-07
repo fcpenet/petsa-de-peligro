@@ -82,33 +82,39 @@ class SummaryPage extends ConsumerWidget {
                   '/summary/${BudgetRepository.yearMonthOf(range.to)}',
                 ),
               ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: TextButton.icon(
-              key: const Key('summary-range'),
-              onPressed: () => _pickRange(context),
-              icon: const Icon(Icons.date_range),
-              label: Text(range == null ? 'Dates' : 'Change'),
-            ),
-          ),
-        ],
       ),
       body: range == null
           ? switch (ref.watch(monthProvider(yearMonth!))) {
-              AsyncData(:final value) => _MonthBody(month: value),
+              AsyncData(:final value) => _MonthBody(
+                month: value,
+                header: _CoverageBar(
+                  label: 'Whole month',
+                  button: 'Pick dates',
+                  onPressed: () => _pickRange(context),
+                ),
+              ),
               AsyncError(:final error) => Center(child: Text('Error: $error')),
               _ => const Center(child: CircularProgressIndicator()),
             }
-          : _RangeBody(range: range),
+          : _RangeBody(
+              range: range,
+              header: _CoverageBar(
+                label:
+                    '${formatShortDate(range.from)} – '
+                    '${formatShortDate(range.to)}',
+                button: 'Change dates',
+                onPressed: () => _pickRange(context),
+              ),
+            ),
     );
   }
 }
 
 class _MonthBody extends ConsumerWidget {
-  const _MonthBody({required this.month});
+  const _MonthBody({required this.month, required this.header});
 
   final Month month;
+  final Widget header;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -121,6 +127,7 @@ class _MonthBody extends ConsumerWidget {
       return const Center(child: CircularProgressIndicator());
     }
     return _SummaryList(
+      header: header,
       summary: summarizeMonth(
         accounts: accounts.requireValue,
         items: items.requireValue,
@@ -133,9 +140,10 @@ class _MonthBody extends ConsumerWidget {
 }
 
 class _RangeBody extends ConsumerWidget {
-  const _RangeBody({required this.range});
+  const _RangeBody({required this.range, required this.header});
 
   final DayRange range;
+  final Widget header;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -151,6 +159,7 @@ class _RangeBody extends ConsumerWidget {
       for (final (item, ym) in rows.requireValue) item.monthId: ym,
     };
     return _SummaryList(
+      header: header,
       summary: summarizeRange(
         accounts: accounts.requireValue,
         items: [for (final (item, _) in rows.requireValue) item],
@@ -169,14 +178,58 @@ class _RangeBody extends ConsumerWidget {
   }
 }
 
+/// What the summary covers, with the date picker beside it: in the content
+/// column so it's easy to find on a wide screen too.
+class _CoverageBar extends StatelessWidget {
+  const _CoverageBar({
+    required this.label,
+    required this.button,
+    required this.onPressed,
+  });
+
+  final String label;
+  final String button;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 4, 8),
+      child: Row(
+        children: [
+          Icon(Icons.date_range, size: 20, color: theme.colorScheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              key: const Key('summary-coverage'),
+              style: theme.textTheme.titleSmall,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          FilledButton.tonalIcon(
+            key: const Key('summary-range'),
+            onPressed: onPressed,
+            icon: const Icon(Icons.edit_calendar, size: 18),
+            label: Text(button),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SummaryList extends StatelessWidget {
   const _SummaryList({
     required this.summary,
     required this.dateOf,
     required this.emptyText,
+    required this.header,
     this.note,
   });
 
+  final Widget header;
   final MonthSummary summary;
   final DateTime Function(BudgetItem) dateOf;
   final String emptyText;
@@ -192,6 +245,7 @@ class _SummaryList extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
           children: [
+            header,
             if (note != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
