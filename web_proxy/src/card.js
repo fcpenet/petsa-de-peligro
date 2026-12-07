@@ -14,6 +14,9 @@ import { query } from './turso.js';
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const DAY_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+/** Longest range a link can ask for, in days. */
+const MAX_RANGE_DAYS = 400;
 const TIME_ZONE = 'Asia/Manila';
 
 const SECURITY_HEADERS = {
@@ -62,6 +65,56 @@ export const monthLabel = (ym) => {
     month: 'long', year: 'numeric', timeZone: 'UTC',
   });
 };
+
+/** 'YYYY-MM-DD' of unix [seconds] in Manila. */
+export const manilaDay = (seconds) =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date(seconds * 1000));
+
+/** 'YYYY-MM' plus [delta] months. */
+const addMonths = (ym, delta) => {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return d.toISOString().slice(0, 7);
+};
+
+/** Last 'YYYY-MM-DD' of [ym]. */
+const lastDay = (ym) => {
+  const [y, m] = ym.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+};
+
+/** 'Nov 16, 2026' for 'YYYY-MM-DD'. */
+export const dayLabel = (day) =>
+  new Date(`${day}T00:00:00Z`).toLocaleString('en-US', {
+    month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+  });
+
+/**
+ * The day a charge counts on, as the app's Summary does: card charges on
+ * the day they were charged (also once the bill is paid), other paid ones
+ * on their payment day, the rest on their due day or the 1st of [ym].
+ */
+export function chargeDay(item, ym) {
+  if ((item.status === 'charged' || item.status === 'paid') && item.charged_at) {
+    return manilaDay(item.charged_at);
+  }
+  if (item.status === 'paid' && item.paid_at) return manilaDay(item.paid_at);
+  const last = Number(lastDay(ym).slice(8));
+  const day = Math.min(Math.max(item.due_day || 1, 1), last);
+  return `${ym}-${String(day).padStart(2, '0')}`;
+}
+
+/** A valid ?from=&to= range (swapped if backwards), or null. */
+export function parseRange(from, to) {
+  if (!DAY_RE.test(from || '') || !DAY_RE.test(to || '')) return null;
+  const valid = (d) => new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+  if (!valid(from) || !valid(to)) return null;
+  const [a, b] = from <= to ? [from, to] : [to, from];
+  const days = (Date.parse(b) - Date.parse(a)) / 86400000;
+  return days > MAX_RANGE_DAYS ? null : { from: a, to: b };
+}
 
 /** 'Dec 9' for unix [seconds], in Manila. */
 const shortDate = (seconds) =>
@@ -157,6 +210,11 @@ border-radius:999px;background:var(--card)}
 nav .now{font-weight:600;flex:1;text-align:center;min-width:140px}
 nav .off{visibility:hidden}
 form{display:flex;gap:8px;margin:-6px 0 16px}
+form.range{flex-wrap:wrap;align-items:end}
+form.range label{display:flex;flex-direction:column;font-size:.8rem;color:var(--muted);flex:1;min-width:130px}
+input{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--line);
+background:var(--card);color:var(--ink);color-scheme:light dark}
+.note{color:var(--muted);font-size:.8rem;margin:-8px 0 16px}
 select,button{font:inherit;padding:6px 10px;border-radius:8px;border:1px solid var(--line);
 background:var(--card);color:var(--ink)}
 .totals{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px}
@@ -195,7 +253,7 @@ const notFound = () =>
 for a new one.</p>`));
 
 /** Renders the card page. */
-export function renderCard({ cardName, holder = null, month, months, charges }) {
+export function renderCard({ cardName, holder = null, month, months, charges, range = null }) {
   const t = cardTotals(charges);
   const i = months.indexOf(month);
   const prev = i > 0 ? months[i - 1] : null;
@@ -205,7 +263,9 @@ export function renderCard({ cardName, holder = null, month, months, charges }) 
     : `<a class="${cls} off" aria-hidden="true">${label}</a>`;
   const rows = charges.map((c) => {
     const when = c.status === 'paid' && c.paid_at
-      ? `paid ${shortDate(c.paid_at)}`
+      ? (c.charged_at
+        ? `charged ${shortDate(c.charged_at)} · paid ${shortDate(c.paid_at)}`
+        : `paid ${shortDate(c.paid_at)}`)
       : c.status === 'charged' && c.charged_at
         ? `charged ${shortDate(c.charged_at)}`
         : c.due_day ? `due on the ${c.due_day}${ordinal(c.due_day)}` : '';
@@ -217,11 +277,25 @@ export function renderCard({ cardName, holder = null, month, months, charges }) 
     `<option value="${ym}"${ym === month ? ' selected' : ''}>${monthLabel(ym)}</option>`,
   ).join('');
   const heading = holder ? `${holderShortName(holder)} · ${cardName}` : cardName;
-  return page(`${heading} · ${monthLabel(month)}`, `
+  const period = range
+    ? `${dayLabel(range.from)} – ${dayLabel(range.to)}`
+    : monthLabel(month);
+  const nav = range
+    ? `<nav><a class="prev" href="?m=${month}" rel="nofollow">‹ Month view</a><span class="now">${period}</span><a class="next off" aria-hidden="true">Later ›</a></nav>`
+    : `<nav>${link(prev, '‹ Earlier', 'prev')}<span class="now">${period}</span>${link(next, 'Later ›', 'next')}</nav>
+${months.length > 2 ? `<form method="get"><select name="m" aria-label="Month">${options}</select><button>Show</button></form>` : ''}`;
+  const from = range?.from ?? `${month}-01`;
+  const to = range?.to ?? lastDay(month);
+  const dates = `<form method="get" class="range" aria-label="Dates">
+<label>From <input type="date" name="from" value="${from}" required></label>
+<label>To <input type="date" name="to" value="${to}" required></label>
+<button>Show dates</button></form>
+${range ? '<p class="note">Charges count on the day they were charged, so a statement period matches the bill.</p>' : ''}`;
+  return page(`${heading} · ${period}`, `
 <header><h1>${escapeHtml(heading)}</h1></header>
 <p class="sub">${holder ? 'Supplementary card charges' : 'Charges on this card'} · read-only</p>
-<nav>${link(prev, '‹ Earlier', 'prev')}<span class="now">${monthLabel(month)}</span>${link(next, 'Later ›', 'next')}</nav>
-${months.length > 2 ? `<form method="get"><select name="m" aria-label="Month">${options}</select><button>Show</button></form>` : ''}
+${nav}
+${dates}
 <section class="totals">
 <div class="tile"><div class="k">To settle</div><div class="v">${formatPeso(t.toSettle)}</div></div>
 <div class="tile"><div class="k">Bill paid</div><div class="v">${formatPeso(t.paid)}</div></div>
@@ -229,14 +303,14 @@ ${months.length > 2 ? `<form method="get"><select name="m" aria-label="Month">${
 </section>
 ${charges.length
     ? `<ul>${rows}</ul>`
-    : '<ul><li class="empty">Nothing on this card this month.</li></ul>'}
+    : `<ul><li class="empty">Nothing on this card ${range ? 'in these dates' : 'this month'}.</li></ul>`}
 <footer>${charges.length} item${charges.length === 1 ? '' : 's'} · ${formatPeso(t.total)} in all</footer>`);
 }
 
 const ordinal = (n) =>
   n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] ?? 'th';
 
-/** Handles GET /card/<token>[?m=YYYY-MM]. */
+/** Handles GET /card/<token>[?m=YYYY-MM | ?from=YYYY-MM-DD&to=YYYY-MM-DD]. */
 export async function handleCard(request, env, token, fetchImpl = fetch, now = new Date()) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return html(405, page('Not allowed', '<h1>Not allowed</h1>'));
@@ -261,7 +335,39 @@ export async function handleCard(request, env, token, fetchImpl = fetch, now = n
     const card = cards[0];
 
     const months = monthRows.map((m) => m.year_month);
-    const wanted = new URL(request.url).searchParams.get('m');
+    const params = new URL(request.url).searchParams;
+    const range = parseRange(params.get('from'), params.get('to'));
+    if (range) {
+      // A month's items can be charged a little before or after it.
+      const first = addMonths(range.from.slice(0, 7), -1);
+      const last = addMonths(range.to.slice(0, 7), 1);
+      const inRange = monthRows.filter((m) => m.year_month >= first && m.year_month <= last);
+      const yearMonthOf = new Map(inRange.map((m) => [m.id, m.year_month]));
+      const [items] = inRange.length
+        ? await query(env, fetchImpl, [[
+          `SELECT id, month_id, parent_id, name, amount_cents, status, account_id,
+                  paid_from_account_id, is_collection, paid_at, charged_at, due_day,
+                  note
+           FROM items WHERE month_id IN (${inRange.map(() => '?').join(', ')})
+             AND deleted_at IS NULL`,
+          inRange.map((m) => m.id),
+        ]])
+        : [[]];
+      const charges = cardCharges(items, card.id, card.holder ?? null).filter((c) => {
+        const day = chargeDay(c, yearMonthOf.get(c.month_id));
+        return day >= range.from && day <= range.to;
+      });
+      const month = range.to.slice(0, 7);
+      return html(200, renderCard({
+        cardName: card.name,
+        holder: card.holder ?? null,
+        month: months.includes(month) ? month : manilaMonth(now),
+        months: months.length ? months : [month],
+        charges,
+        range,
+      }));
+    }
+    const wanted = params.get('m');
     const current = manilaMonth(now);
     const month =
       (MONTH_RE.test(wanted || '') && months.includes(wanted) && wanted) ||

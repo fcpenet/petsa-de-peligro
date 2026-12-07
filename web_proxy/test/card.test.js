@@ -5,9 +5,11 @@ import {
   cardCharges,
   cardTotals,
   escapeHtml,
+  chargeDay,
   formatPeso,
   handleCard,
   manilaMonth,
+  parseRange,
 } from '../src/card.js';
 
 const env = { TURSO_URL: 'libsql://petsa-x.turso.io', TURSO_TOKEN: 'secret' };
@@ -60,7 +62,7 @@ const december = [
 ];
 
 /** Fake Turso: answers by what each statement selects; records calls. */
-function fakeTurso({ cards = [{ id: JCB, name: 'JCB' }], months, items = december } = {}) {
+function fakeTurso({ cards = [{ id: JCB, name: 'JCB' }], months, items = december, byMonth } = {}) {
   const calls = [];
   const monthRows = months ?? [
     { id: 'm11', year_month: '2026-11' },
@@ -78,6 +80,12 @@ function fakeTurso({ cards = [{ id: JCB, name: 'JCB' }], months, items = decembe
         }
         if (stmt.sql.includes('FROM months')) return result(monthRows);
         if (stmt.sql.includes('FROM items')) {
+          if (byMonth) {
+            const ids = stmt.args.map((a) => a.value);
+            return result(Object.entries(byMonth)
+              .filter(([id]) => ids.includes(id))
+              .flatMap(([id, rows]) => rows.map((r) => ({ ...r, month_id: id }))));
+          }
           return result(stmt.args[0].value === 'm12' ? items : []);
         }
         throw new Error(`unexpected SQL ${stmt.sql}`);
@@ -215,4 +223,66 @@ test('a supplementary link shows only that cardholder\'s charges', async () => {
   }
   assert.ok(page.includes('₱9,359.00'));
   assert.equal(cardCharges(holderItems, JCB, 'SOMEONE ELSE').length, 0);
+});
+
+/** Unix seconds for noon on [day] in Manila (UTC+8). */
+const noon = (day) => Date.parse(`${day}T04:00:00Z`) / 1000;
+
+const statement = {
+  m11: [
+    item({ id: 'early', name: 'Early Nov', amount_cents: 10000, account_id: JCB, status: 'charged', charged_at: noon('2026-11-10') }),
+    item({ id: 'mid', name: 'Late Nov', amount_cents: 20000, account_id: JCB, status: 'charged', charged_at: noon('2026-11-20') }),
+  ],
+  m12: [
+    // Charged in the period, bill paid after it: still in the period.
+    item({ id: 'elec', name: 'Electric', amount_cents: 300000, account_id: JCB, status: 'paid', charged_at: noon('2026-11-27'), paid_at: noon('2026-12-20') }),
+    item({ id: 'after', name: 'After cut-off', amount_cents: 40000, account_id: JCB, status: 'charged', charged_at: noon('2026-12-18') }),
+    item({ id: 'due', name: 'Manulife', amount_cents: 540000, account_id: JCB, due_day: 10 }),
+    item({ id: 'bpi', name: 'Rent', amount_cents: 2500000, account_id: 'bpi', due_day: 1 }),
+  ],
+};
+
+test('a date range shows the charges made in a statement period', async () => {
+  const turso = fakeTurso({ byMonth: statement });
+  const res = await handleCard(
+    get(`/card/${TOKEN}?from=2026-11-16&to=2026-12-15`), env, TOKEN, turso.impl, DEC_7);
+  assert.equal(res.status, 200);
+  const page = await res.text();
+  assert.match(page, /<title>JCB · Nov 16, 2026 – Dec 15, 2026<\/title>/);
+  for (const name of ['Late Nov', 'Electric', 'Manulife']) assert.ok(page.includes(name), name);
+  for (const name of ['Early Nov', 'After cut-off', 'Rent']) assert.ok(!page.includes(name), name);
+  assert.ok(page.includes('charged Nov 27 · paid Dec 20'));
+  assert.ok(page.includes('value="2026-11-16"') && page.includes('value="2026-12-15"'));
+  assert.ok(page.includes('href="?m=2026-12"'), 'back to the month view');
+  assert.match(page, /statement period matches the bill/);
+  // To settle: Late Nov; paid: Electric; not charged: Manulife.
+  assert.ok(page.includes('₱200.00') && page.includes('₱3,000.00') && page.includes('₱5,400.00'));
+  // Neighbouring months are read in one query, by bound arguments only.
+  const itemsCall = turso.calls[1].body.requests[0].stmt;
+  assert.deepEqual(itemsCall.args.map((a) => a.value), ['m11', 'm12', 'm01']);
+  assert.ok(!itemsCall.sql.includes('2026'));
+});
+
+test('the month view offers the date range, starting on the month', async () => {
+  const page = await (await handleCard(get(), env, TOKEN, fakeTurso().impl, DEC_7)).text();
+  assert.ok(page.includes('name="from" value="2026-12-01"'));
+  assert.ok(page.includes('name="to" value="2026-12-31"'));
+});
+
+test('a bad range falls back to the month view', async () => {
+  for (const q of ['from=2026-02-30&to=2026-03-01', 'from=2025-01-01&to=2026-12-31',
+    'from=x&to=2026-12-01', 'from=2026-12-01']) {
+    const page = await (await handleCard(get(`/card/${TOKEN}?${q}`), env, TOKEN, fakeTurso().impl, DEC_7)).text();
+    assert.match(page, /<title>JCB · December 2026<\/title>/, q);
+  }
+});
+
+test('range helpers', () => {
+  assert.deepEqual(parseRange('2026-12-15', '2026-11-16'), { from: '2026-11-16', to: '2026-12-15' });
+  assert.equal(parseRange('2026-11-31', '2026-12-01'), null);
+  // Late at night UTC is the next day in Manila.
+  assert.equal(chargeDay({ status: 'charged', charged_at: Date.parse('2026-11-30T17:00:00Z') / 1000 }, '2026-12'), '2026-12-01');
+  assert.equal(chargeDay({ status: 'paid', paid_at: noon('2026-12-05') }, '2026-12'), '2026-12-05');
+  assert.equal(chargeDay({ status: 'planned', due_day: 31 }, '2026-11'), '2026-11-30');
+  assert.equal(chargeDay({ status: 'allotted', due_day: null }, '2026-11'), '2026-11-01');
 });
