@@ -336,6 +336,22 @@ void main() {
       await closeApp(tester, db);
     });
 
+    testWidgets('turn a sub-expense into its own collection', (tester) async {
+      await pumpApp(tester, db);
+      await tester.tap(row('dental pliers'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('type-item')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('field-collection')));
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(find.byType(Dialog), findsNothing, reason: 'saved and closed');
+      final pliers = await repo.item(ids.items['dental pliers']!);
+      expect(pliers.isCollection, isTrue);
+      expect(pliers.parentId, isNull);
+      await closeApp(tester, db);
+    });
+
     testWidgets('turn an expense into a collection and add to it', (
       tester,
     ) async {

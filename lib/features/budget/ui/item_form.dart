@@ -166,6 +166,10 @@ class _ItemFormState extends ConsumerState<ItemForm> {
           );
         }
       } else {
+        // Out of its collection first: a sub-expense can't be a collection.
+        // Into one only after, once Collection is off.
+        final movesOut = parentId == null && existing.parentId != null;
+        if (movesOut) await _repo.setParent(existing.id, null);
         await _repo.updateItem(
           existing.id,
           name: _name.text,
@@ -176,7 +180,7 @@ class _ItemFormState extends ConsumerState<ItemForm> {
           note: Value(note),
           isCollection: collection == existing.isCollection ? null : collection,
         );
-        if (parentId != existing.parentId) {
+        if (!movesOut && parentId != existing.parentId) {
           await _repo.setParent(existing.id, parentId);
         }
         if (collection) {
