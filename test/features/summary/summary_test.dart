@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
 import 'package:petsa/features/budget/data/budget_repository.dart';
+import 'package:petsa/features/budget/domain/imported.dart';
 import 'package:petsa/features/summary/domain/account_summary.dart';
 
 import '../../helpers/app_harness.dart';
@@ -145,6 +146,68 @@ void main() {
       );
       expect(find.text('Allotted · no due day'), findsNWidgets(2));
       await closeApp(tester, db);
+    });
+
+    Future<String> addSupplementary() async {
+      final supp = await repo.addItem(
+        monthId: ids.monthId,
+        name: 'Supplementary · May Ann',
+        amountCents: 0,
+        accountId: ids.accounts['RCBC Card'],
+        isCollection: true,
+        note: '${importedCollectionNotePrefix}MAY ANN P MINA',
+      );
+      return repo.addItem(
+        monthId: ids.monthId,
+        name: 'S&R MEMBERSHIP FORT',
+        amountCents: 935900,
+        parentId: supp,
+        status: ItemStatus.charged,
+      );
+    }
+
+    testWidgets('supplementary card charges can be left out', (tester) async {
+      await pumpApp(tester, db, location: '/summary/2026-11');
+      // No checkbox while there's nothing from bank texts.
+      expect(find.byKey(const Key('summary-supplementary')), findsNothing);
+
+      await addSupplementary();
+      await tester.pumpAndSettle();
+      String onCard() => tester
+          .widget<Text>(find.byKey(const Key('figure-Credit cards-On card')))
+          .data!;
+      expect(onCard(), '₱18,908.00');
+
+      await tester.tap(find.byKey(const Key('summary-supplementary')));
+      await tester.pumpAndSettle();
+      expect(onCard(), '₱9,549.00');
+      expect(
+        find.text('Charges added from bank texts are left out.'),
+        findsOneWidget,
+      );
+
+      // Stays off in another month and in a date range.
+      await tester.tap(find.byTooltip('Next month'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Previous month'));
+      await tester.pumpAndSettle();
+      expect(onCard(), '₱9,549.00');
+
+      await tester.tap(find.byKey(const Key('summary-supplementary')));
+      await tester.pumpAndSettle();
+      expect(onCard(), '₱18,908.00');
+      await closeApp(tester, db);
+    });
+
+    test('withoutImported drops the collection and its charges', () async {
+      final charge = await addSupplementary();
+      final items = await repo.itemsFor(ids.monthId);
+      final kept = withoutImported(items);
+      expect(kept.length, items.length - 2);
+      expect(kept.map((i) => i.id), isNot(contains(charge)));
+      final plain = withoutImported(kept);
+      expect(identical(plain, kept), isTrue);
+      await db.close();
     });
 
     testWidgets('works on a phone and for an empty month', (tester) async {

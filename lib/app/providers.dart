@@ -93,6 +93,18 @@ final shownStatusesProvider = NotifierProvider<ShownStatuses, Set<ItemStatus>>(
   ShownStatuses.new,
 );
 
+/// Whether the Summary counts supplementary card charges (the collections
+/// bank texts fill). On until turned off; not kept across app restarts.
+class IncludeSupplementary extends Notifier<bool> {
+  @override
+  bool build() => true;
+
+  void set(bool include) => state = include;
+}
+
+final includeSupplementaryProvider =
+    NotifierProvider<IncludeSupplementary, bool>(IncludeSupplementary.new);
+
 /// Expenses that can fall in a date range, with each one's 'YYYY-MM'.
 final rangeItemsProvider =
     StreamProvider.family<List<(BudgetItem, String)>, DayRange>(

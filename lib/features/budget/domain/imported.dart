@@ -28,6 +28,17 @@ Set<String> importedIds(Iterable<BudgetItem> items) {
   return ids;
 }
 
+/// [items] without what bank texts added (see [importedIds]).
+List<BudgetItem> withoutImported(List<BudgetItem> items) {
+  final imported = importedIds(items);
+  return imported.isEmpty
+      ? items
+      : [
+          for (final i in items)
+            if (!imported.contains(i.id)) i,
+        ];
+}
+
 /// Whether the month holds nothing but what bank texts added, so it can
 /// still be started from a template or last month.
 bool onlyImported(Iterable<BudgetItem> items) {

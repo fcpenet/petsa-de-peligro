@@ -8,6 +8,7 @@ import '../../../core/money.dart';
 import '../../../core/ui/adaptive.dart';
 import '../../accounts/ui/account_form.dart';
 import '../../budget/data/budget_repository.dart';
+import '../../budget/domain/imported.dart';
 import '../domain/account_summary.dart';
 
 /// The month (or a date range) by account, with credit cards on their own.
@@ -126,11 +127,15 @@ class _MonthBody extends ConsumerWidget {
     if (!items.hasValue || !transfers.hasValue || !accounts.hasValue) {
       return const Center(child: CircularProgressIndicator());
     }
+    final all = items.requireValue;
+    final hasSupplementary = importedIds(all).isNotEmpty;
+    final include = ref.watch(includeSupplementaryProvider);
     return _SummaryList(
       header: header,
+      hasSupplementary: hasSupplementary,
       summary: summarizeMonth(
         accounts: accounts.requireValue,
-        items: items.requireValue,
+        items: include ? all : withoutImported(all),
         transfers: transfers.requireValue,
       ),
       dateOf: (i) => itemDate(i, month.yearMonth),
@@ -158,11 +163,15 @@ class _RangeBody extends ConsumerWidget {
     final yearMonthOf = {
       for (final (item, ym) in rows.requireValue) item.monthId: ym,
     };
+    final all = [for (final (item, _) in rows.requireValue) item];
+    final hasSupplementary = importedIds(all).isNotEmpty;
+    final include = ref.watch(includeSupplementaryProvider);
     return _SummaryList(
       header: header,
+      hasSupplementary: hasSupplementary,
       summary: summarizeRange(
         accounts: accounts.requireValue,
-        items: [for (final (item, _) in rows.requireValue) item],
+        items: include ? all : withoutImported(all),
         yearMonthOf: yearMonthOf,
         range: range,
         transfers: transfers.requireValue,
@@ -220,16 +229,42 @@ class _CoverageBar extends StatelessWidget {
   }
 }
 
+class _SupplementaryToggle extends ConsumerWidget {
+  const _SupplementaryToggle();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final include = ref.watch(includeSupplementaryProvider);
+    return CheckboxListTile(
+      key: const Key('summary-supplementary'),
+      value: include,
+      onChanged: (v) =>
+          ref.read(includeSupplementaryProvider.notifier).set(v ?? true),
+      controlAffinity: ListTileControlAffinity.leading,
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+      title: const Text('Include supplementary card charges'),
+      subtitle: include
+          ? null
+          : const Text('Charges added from bank texts are left out.'),
+    );
+  }
+}
+
 class _SummaryList extends StatelessWidget {
   const _SummaryList({
     required this.summary,
     required this.dateOf,
     required this.emptyText,
     required this.header,
+    this.hasSupplementary = false,
     this.note,
   });
 
   final Widget header;
+
+  /// Whether there are supplementary card charges to include or leave out.
+  final bool hasSupplementary;
   final MonthSummary summary;
   final DateTime Function(BudgetItem) dateOf;
   final String emptyText;
@@ -246,6 +281,7 @@ class _SummaryList extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
           children: [
             header,
+            if (hasSupplementary) const _SupplementaryToggle(),
             if (note != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
