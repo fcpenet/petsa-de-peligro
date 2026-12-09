@@ -101,4 +101,30 @@ void main() {
     ]);
     expect(holderShortName('MAY ANN P MINA'), 'May Ann');
   });
+
+  test('a cardholder can be added before any texts come in', () async {
+    final holder = await repo.addSupplementaryHolder(
+      jcb,
+      '  may ann   p mina ',
+      yearMonth: '2026-12',
+    );
+    expect(holder, 'MAY ANN P MINA');
+    expect(await repo.supplementaryHolders(jcb), ['MAY ANN P MINA']);
+    final budget = BudgetRepository(db);
+    final month = (await budget.findMonth('2026-12'))!;
+    final collection = (await budget.itemsFor(month.id)).single;
+    // Just what the bank-text import would have made, so texts fill it.
+    expect(collection.name, 'Supplementary · May Ann');
+    expect(collection.isCollection, isTrue);
+    expect(collection.accountId, jcb);
+    expect(collection.note, '${importedCollectionNotePrefix}MAY ANN P MINA');
+
+    for (final bad in ['', '   ', 'P', 'May Ann P Mina']) {
+      expect(
+        () => repo.addSupplementaryHolder(jcb, bad, yearMonth: '2026-12'),
+        throwsA(isA<BudgetException>()),
+        reason: bad,
+      );
+    }
+  });
 }

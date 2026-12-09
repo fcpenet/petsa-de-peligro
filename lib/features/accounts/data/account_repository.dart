@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:drift/drift.dart';
 
 import '../../../core/db/database.dart';
+import '../../budget/data/budget_repository.dart';
 import '../../budget/domain/imported.dart';
 
 class AccountRepository {
@@ -137,6 +138,40 @@ class AccountRepository {
   ) => _db.select(_db.cardShares)
     ..where((s) => s.accountId.equals(accountId) & s.deletedAt.isNull())
     ..orderBy([(s) => OrderingTerm(expression: s.createdAt)]);
+
+  /// 'may ann  p mina ' → 'MAY ANN P MINA', as the bank's texts write it.
+  static String normalizeHolder(String name) =>
+      name.trim().replaceAll(RegExp(r'\s+'), ' ').toUpperCase();
+
+  /// Sets up [name] as a supplementary cardholder of the card [accountId]
+  /// before any of their charges arrive: their collection in [yearMonth]
+  /// ("Supplementary · May Ann"), which the bank texts then fill and which
+  /// gives them their own card page link. Returns the name as saved.
+  Future<String> addSupplementaryHolder(
+    String accountId,
+    String name, {
+    required String yearMonth,
+  }) async {
+    final holder = normalizeHolder(name);
+    if (holder.isEmpty) throw BudgetException('Enter their name');
+    if (holderShortName(holder).isEmpty) {
+      throw BudgetException('Enter their name as it is on the bank’s texts');
+    }
+    if ((await supplementaryHolders(accountId)).contains(holder)) {
+      throw BudgetException('$holder is already a supplementary cardholder');
+    }
+    final budget = BudgetRepository(_db);
+    final month = await budget.ensureMonth(yearMonth);
+    await budget.addItem(
+      monthId: month.id,
+      name: 'Supplementary · ${holderShortName(holder)}',
+      amountCents: 0,
+      accountId: accountId,
+      isCollection: true,
+      note: '$importedCollectionNotePrefix$holder',
+    );
+    return holder;
+  }
 
   /// Supplementary cardholders of the card [accountId], as the bank's texts
   /// name them: those with a collection the texts fill (see

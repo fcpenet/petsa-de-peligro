@@ -152,6 +152,47 @@ void main() {
       await closeApp(tester, db);
     });
 
+    testWidgets('add a supplementary cardholder by name', (tester) async {
+      final ids = await seedNovember(db);
+      final rcbc = ids.accounts['RCBC Card']!;
+      await pumpApp(tester, db, location: '/accounts');
+      await tester.tap(find.byKey(ValueKey('account-$rcbc')));
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'add-supplementary');
+      await tester.enterText(
+        find.byKey(const Key('holder-name')),
+        'jose p rizal',
+      );
+      await tester.pump();
+      expect(
+        find.text('Shows as “Supplementary · Jose Rizal”'),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'holder-save');
+      expect(await repo.supplementaryHolders(rcbc), ['JOSE P RIZAL']);
+      expect(
+        find.text('Jose Rizal (supplementary) · only their charges'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('share-create-JOSE P RIZAL')),
+        findsOneWidget,
+      );
+
+      // The same person twice is refused in the dialog.
+      await tapKey(tester, 'add-supplementary');
+      await tester.enterText(
+        find.byKey(const Key('holder-name')),
+        'JOSE P RIZAL',
+      );
+      await tapKey(tester, 'holder-save');
+      expect(
+        find.text('JOSE P RIZAL is already a supplementary cardholder'),
+        findsOneWidget,
+      );
+      await closeApp(tester, db);
+    });
+
     testWidgets('only credit cards offer a card page', (tester) async {
       await openCard(tester, 'Cash');
       expect(find.byKey(const Key('card-share')), findsNothing);

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/db/database.dart';
 import '../../../core/ui/adaptive.dart';
+import '../../budget/data/budget_repository.dart';
 import '../../budget/domain/imported.dart';
 import '../data/account_repository.dart';
 
@@ -237,7 +238,27 @@ class _CardShareSectionState extends ConsumerState<CardShareSection> {
             holder: holder,
             share: shares.where((s) => s.holder == holder).firstOrNull,
           ),
+        const SizedBox(height: 12),
+        TextButton.icon(
+          key: const Key('add-supplementary'),
+          onPressed: _busy ? null : _addHolder,
+          icon: const Icon(Icons.person_add_alt),
+          label: const Text('Add supplementary cardholder'),
+        ),
       ],
+    );
+  }
+
+  Future<void> _addHolder() async {
+    final holder = await showDialog<String>(
+      context: context,
+      builder: (_) => _HolderDialog(accountId: widget.accountId),
+    );
+    if (holder == null || !mounted) return;
+    ref.invalidate(supplementaryHoldersProvider(widget.accountId));
+    _toast(
+      '${holderShortName(holder)} added. Their charges from the bank’s '
+      'texts go in “Supplementary · ${holderShortName(holder)}”.',
     );
   }
 
@@ -330,6 +351,97 @@ class _CardShareSectionState extends ConsumerState<CardShareSection> {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Asks for a supplementary cardholder's name, as the bank's texts write
+/// it, and sets them up. Pops with the saved name.
+class _HolderDialog extends ConsumerStatefulWidget {
+  const _HolderDialog({required this.accountId});
+
+  final String accountId;
+
+  @override
+  ConsumerState<_HolderDialog> createState() => _HolderDialogState();
+}
+
+class _HolderDialogState extends ConsumerState<_HolderDialog> {
+  final _name = TextEditingController();
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final holder = await ref
+          .read(accountRepositoryProvider)
+          .addSupplementaryHolder(
+            widget.accountId,
+            _name.text,
+            yearMonth: BudgetRepository.yearMonthOf(DateTime.now()),
+          );
+      if (mounted) Navigator.of(context).pop(holder);
+    } on BudgetException catch (e) {
+      setState(() {
+        _saving = false;
+        _error = e.message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final short = holderShortName(_name.text);
+    return AlertDialog(
+      title: const Text('Add supplementary cardholder'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Type their name exactly as the bank’s texts write it, so their '
+            'charges land in the right place.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('holder-name'),
+            controller: _name,
+            autofocus: true,
+            textCapitalization: TextCapitalization.characters,
+            decoration: InputDecoration(
+              labelText: 'Name on the card',
+              hintText: 'e.g. MAY ANN P MINA',
+              helperText: short.isEmpty
+                  ? null
+                  : 'Shows as “Supplementary · $short”',
+              errorText: _error,
+            ),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _saving ? null : _save(),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('holder-save'),
+          onPressed: _saving ? null : _save,
+          child: const Text('Add'),
+        ),
+      ],
     );
   }
 }
