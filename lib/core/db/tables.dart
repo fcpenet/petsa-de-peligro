@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -115,9 +117,36 @@ class Items extends Table with SyncColumns {
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
   BoolColumn get isCollection => boolean().withDefault(const Constant(false))();
 
-  /// What it's for (Food, Transpo…), for reports. Null: its collection's
-  /// tag, if any (see `effectiveTagId`).
-  TextColumn get tagId => text().nullable().references(Tags, #id)();
+  /// What it's for (Food, Alcohol…), for reports: ids of its tags. Empty:
+  /// its line's or collection's tags, if any (see `effectiveTagIds`).
+  /// Stored as a JSON array. (Version 9's single `tag_id` column is left
+  /// in place, unused.)
+  TextColumn get tagIds =>
+      text().map(const TagIdsConverter()).withDefault(const Constant('[]'))();
+}
+
+/// A list of tag ids ⇄ a JSON array. Anything unreadable reads as none.
+class TagIdsConverter extends TypeConverter<List<String>, String> {
+  const TagIdsConverter();
+
+  @override
+  List<String> fromSql(String fromDb) {
+    try {
+      final value = jsonDecode(fromDb);
+      if (value is List) {
+        return [
+          for (final v in value)
+            if (v is String) v,
+        ];
+      }
+    } on FormatException {
+      // Fall through.
+    }
+    return const [];
+  }
+
+  @override
+  String toSql(List<String> value) => jsonEncode(value);
 }
 
 /// A label for reports, like Food or Transpo. A tag with a [parentId] is a

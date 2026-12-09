@@ -34,6 +34,7 @@ BudgetItem item({
   dueDay: dueDay,
   sortOrder: 0,
   isCollection: false,
+  tagIds: const [],
 );
 
 void main() {

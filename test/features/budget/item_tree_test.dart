@@ -26,6 +26,7 @@ BudgetItem item(
   paidAt: status == ItemStatus.paid ? _t : null,
   sortOrder: 0,
   isCollection: collection,
+  tagIds: const [],
 );
 
 /// Groceries (wallet, 5000): Milk 1000 with two purchases, Eggs 500, and

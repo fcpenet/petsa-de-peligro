@@ -1030,8 +1030,10 @@ class _WhereCardState extends State<_WhereCard> {
 
 // -------------------------------------------------------------------- tags
 
-/// Spending per tag, subtags rolled up into their main tag (tap to see
-/// them), filtered by status.
+/// Spending by tag: one donut slice per combination of main tags (an
+/// expense tagged Food and Misc is its own slice, apart from Food alone),
+/// so nothing counts twice. Filter by status, and by tags: picking Food
+/// keeps every slice with Food in it. Tap a row to see its subtags.
 class _TagCard extends ConsumerStatefulWidget {
   const _TagCard({required this.items, this.include});
 
@@ -1044,102 +1046,232 @@ class _TagCard extends ConsumerStatefulWidget {
 
 class _TagCardState extends ConsumerState<_TagCard> {
   Set<ItemStatus> _statuses = ItemStatus.values.toSet();
+  Set<String> _anyOf = {};
   final _open = <String>{};
+  int? _touched;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = seriesColors(context);
     final tags = TagTree(ref.watch(tagsProvider).value ?? const []);
-    final spending = spendingByTag(widget.items, tags, include: widget.include);
-    final rows = tagReport(spending, tags, _statuses);
-    final total = rows.fold(0, (s, r) => s + r.cents);
-    final scale = rows.fold(0, (m, r) => math.max(m, r.cents));
-    final bar = theme.colorScheme.primary;
+    final spending = spendingByTags(
+      widget.items,
+      tags,
+      include: widget.include,
+    );
+    final filterable = reportedMainTags(spending, tags, _statuses);
+    final anyOf = {
+      for (final t in filterable)
+        if (_anyOf.contains(t.id)) t.id,
+    };
+    final all = tagReport(spending, tags, _statuses, maxSlices: palette.length);
+    final slices = anyOf.isEmpty
+        ? all
+        : tagReport(
+            spending,
+            tags,
+            _statuses,
+            anyOf: anyOf,
+            maxSlices: palette.length,
+          );
+    final total = slices.fold(0, (s, r) => s + r.cents);
 
-    Widget line(
-      TagRow row, {
-      required bool sub,
-      VoidCallback? onTap,
-      bool? open,
-      Key? key,
-      String? label,
-    }) {
-      final name = label ?? row.tag?.name ?? 'Untagged';
-      return InkWell(
-        key: key,
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(sub ? 28 : 0, 6, 0, 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  if (open != null)
-                    Icon(open ? Icons.expand_less : Icons.expand_more, size: 18)
-                  else if (!sub)
-                    const SizedBox(width: 18),
-                  if (!sub) const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      name,
-                      overflow: TextOverflow.ellipsis,
-                      style: sub
-                          ? theme.textTheme.bodySmall
-                          : theme.textTheme.bodyMedium?.copyWith(
-                              fontStyle: row.tag == null
-                                  ? FontStyle.italic
-                                  : null,
-                            ),
-                    ),
-                  ),
-                  Text(
-                    '${formatPeso(row.cents)} · ${_percent(row.cents, total)}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
+    // A combination keeps its color when the tag filter changes; ones that
+    // only show once filtered take a color nobody on screen is using.
+    final colorOf = <String, Color>{};
+    final named = [
+      for (final r in all)
+        if (!r.isOther && !r.isUntagged) r.key,
+    ];
+    final used = <int>{};
+    for (final r in slices) {
+      final i = named.indexOf(r.key);
+      if (i >= 0) {
+        colorOf[r.key] = palette[i];
+        used.add(i);
+      }
+    }
+    for (final r in slices) {
+      if (r.isOther || r.isUntagged || colorOf.containsKey(r.key)) continue;
+      final free = [
+        for (var i = 0; i < palette.length; i++)
+          if (!used.contains(i)) i,
+      ];
+      final i = free.isEmpty ? null : free.first;
+      if (i != null) used.add(i);
+      colorOf[r.key] = i == null ? otherColor(context) : palette[i];
+    }
+    Color color(TagSlice r) => r.isUntagged
+        ? otherColor(context)
+        : r.isOther
+        ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.45)
+        : colorOf[r.key]!;
+
+    final touched = _touched != null && _touched! < slices.length
+        ? slices[_touched!]
+        : null;
+    final donut = SizedBox(
+      width: 200,
+      height: 200,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          PieChart(
+            key: const Key('tags-donut'),
+            PieChartData(
+              startDegreeOffset: -90,
+              sectionsSpace: 2,
+              centerSpaceRadius: 64,
+              pieTouchData: PieTouchData(
+                touchCallback: (event, response) => setState(() {
+                  _touched = event.isInterestedForInteractions
+                      ? response?.touchedSection?.touchedSectionIndex
+                      : null;
+                }),
               ),
-              const SizedBox(height: 4),
-              Padding(
-                padding: EdgeInsets.only(left: sub ? 0 : 22),
-                child: LayoutBuilder(
-                  builder: (_, c) => Align(
-                    alignment: Alignment.centerLeft,
-                    child: Tooltip(
-                      message: '$name ${formatPeso(row.cents)}',
-                      child: Container(
-                        height: sub ? 8 : 12,
-                        width: scale == 0
-                            ? 0
-                            : math.max(4, c.maxWidth * row.cents / scale),
-                        decoration: BoxDecoration(
-                          color: row.tag == null && !sub
-                              ? otherColor(context)
-                              : sub
-                              ? bar.withValues(alpha: 0.55)
-                              : bar,
-                          borderRadius: BorderRadius.circular(4),
+              sections: [
+                for (final (i, r) in slices.indexed)
+                  PieChartSectionData(
+                    value: r.cents.toDouble(),
+                    color: color(r),
+                    radius: i == _touched ? 34 : 28,
+                    showTitle: false,
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 70),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  touched?.label ?? 'Total',
+                  style: theme.textTheme.labelMedium,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  formatPeso(touched?.cents ?? total),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    Widget amount(int cents, {bool strong = false}) => Text(
+      '${formatPeso(cents)} · ${_percent(cents, total)}',
+      style: theme.textTheme.bodySmall?.copyWith(
+        fontFeatures: const [FontFeature.tabularFigures()],
+        fontWeight: strong ? FontWeight.w600 : null,
+      ),
+    );
+
+    final legend = Column(
+      key: const Key('tags-legend'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, r) in slices.indexed) ...[
+          MouseRegion(
+            onEnter: (_) => setState(() => _touched = i),
+            onExit: (_) => setState(() => _touched = null),
+            child: InkWell(
+              key: Key('tag-row-${r.key}'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: r.parts.isEmpty
+                  ? null
+                  : () => setState(() {
+                      if (!_open.remove(r.key)) _open.add(r.key);
+                    }),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: color(r),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        r.label,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontStyle: r.isUntagged || r.isOther
+                              ? FontStyle.italic
+                              : null,
+                          fontWeight: i == _touched ? FontWeight.w600 : null,
                         ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    amount(r.cents, strong: i == _touched),
+                    SizedBox(
+                      width: 24,
+                      child: r.parts.isEmpty
+                          ? null
+                          : Icon(
+                              _open.contains(r.key)
+                                  ? Icons.expand_less
+                                  : Icons.expand_more,
+                              size: 18,
+                            ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
-        ),
-      );
-    }
+          if (_open.contains(r.key))
+            for (final part in r.parts)
+              Padding(
+                key: Key('tag-sub-${r.key}-${part.key}'),
+                padding: const EdgeInsets.fromLTRB(18, 2, 24, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        r.isOther
+                            ? part.label
+                            : part.key == r.key
+                            ? 'Just ${r.label}'
+                            : part.tags.map((t) => t.name).join(' + '),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    amount(part.cents),
+                  ],
+                ),
+              ),
+        ],
+      ],
+    );
 
+    final filterLabel = [
+      for (final t in filterable)
+        if (anyOf.contains(t.id)) t.name,
+    ].join(' or ');
     return _ChartCard(
       key: const Key('chart-tags'),
       title: 'By tag',
       subtitle: tags.isEmpty
-          ? 'Tag expenses (Food, Transpo…) to see where the money goes'
-          : '${formatPeso(total)} in ${_statusSummary()}',
+          ? 'Tag expenses (Food, Alcohol…) to see where the money goes'
+          : [
+              formatPeso(total),
+              if (anyOf.isNotEmpty) 'with $filterLabel',
+              'in ${_statusSummary()}',
+            ].join(' '),
       trailing: TextButton.icon(
         key: const Key('manage-tags'),
         onPressed: () => context.go('/tags'),
@@ -1159,6 +1291,7 @@ class _TagCardState extends ConsumerState<_TagCard> {
                   label: Text(statusLabels[s]!),
                   selected: _statuses.contains(s),
                   onSelected: (on) => setState(() {
+                    _touched = null;
                     _statuses = on
                         ? {..._statuses, s}
                         : ({..._statuses}..remove(s));
@@ -1166,8 +1299,33 @@ class _TagCardState extends ConsumerState<_TagCard> {
                 ),
             ],
           ),
-          const SizedBox(height: 8),
-          if (rows.isEmpty)
+          if (filterable.length > 1) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              key: const Key('tag-filters'),
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('Only:', style: theme.textTheme.bodySmall),
+                for (final t in filterable)
+                  FilterChip(
+                    key: Key('tag-filter-${t.id}'),
+                    avatar: const Icon(Icons.label_outline, size: 16),
+                    label: Text(t.name),
+                    selected: anyOf.contains(t.id),
+                    onSelected: (on) => setState(() {
+                      _touched = null;
+                      _anyOf = on
+                          ? {...anyOf, t.id}
+                          : ({...anyOf}..remove(t.id));
+                    }),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          if (slices.isEmpty)
             Padding(
               key: const Key('tags-report-empty'),
               padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1177,29 +1335,22 @@ class _TagCardState extends ConsumerState<_TagCard> {
                     : 'Nothing ${_statusSummary()} here.',
                 style: theme.textTheme.bodySmall,
               ),
+            )
+          else
+            LayoutBuilder(
+              builder: (context, c) => c.maxWidth < 520
+                  ? Column(
+                      children: [donut, const SizedBox(height: 12), legend],
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        donut,
+                        const SizedBox(width: 24),
+                        Expanded(child: legend),
+                      ],
+                    ),
             ),
-          for (final row in rows) ...[
-            line(
-              row,
-              sub: false,
-              key: Key('tag-row-${row.tag?.id ?? 'none'}'),
-              open: row.subtags.isEmpty ? null : _open.contains(row.tag!.id),
-              onTap: row.subtags.isEmpty
-                  ? null
-                  : () => setState(() {
-                      final id = row.tag!.id;
-                      if (!_open.remove(id)) _open.add(id);
-                    }),
-            ),
-            if (row.subtags.isNotEmpty && _open.contains(row.tag!.id))
-              for (final sub in row.subtags)
-                line(
-                  sub,
-                  sub: true,
-                  label: sub.tag == null ? 'Just ${row.tag!.name}' : null,
-                  key: Key('tag-sub-${row.tag!.id}-${sub.tag?.id ?? 'own'}'),
-                ),
-          ],
         ],
       ),
     );

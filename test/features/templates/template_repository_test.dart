@@ -215,9 +215,9 @@ void main() {
     final tagRepo = TagRepository(db);
     final food = await tagRepo.addTag('Food');
     final bills = await tagRepo.addTag('Bills');
-    await tagRepo.tagItems([ids.misc], food);
-    await tagRepo.tagItems([ids.items['Rent']!], bills);
-    await tagRepo.tagItems([ids.items['sleeve']!], bills);
+    await tagRepo.setTags([ids.misc], [food]);
+    await tagRepo.setTags([ids.items['Rent']!], [bills, food]);
+    await tagRepo.setTags([ids.items['sleeve']!], [bills]);
     final id = await templates.saveFromMonth(
       monthId: ids.monthId,
       name: 'Monthly',
@@ -226,14 +226,18 @@ void main() {
     final saved = MonthTemplate.decode(
       (await templates.templates()).single.payload,
     );
-    expect(saved.items.singleWhere((i) => i.name == 'Rent').tagId, bills);
+    expect(saved.items.singleWhere((i) => i.name == 'Rent').tagIds, [
+      bills,
+      food,
+    ]);
     await templates.applyTemplate(templateId: id, monthId: december);
     final dec = await budget.itemsFor(december);
-    String? tagOf(String name) => dec.singleWhere((i) => i.name == name).tagId;
-    expect(tagOf('Misc'), food);
-    expect(tagOf('Rent'), bills);
-    expect(tagOf('sleeve'), bills);
-    expect(tagOf('QR'), isNull);
+    List<String> tagsOf(String name) =>
+        dec.singleWhere((i) => i.name == name).tagIds;
+    expect(tagsOf('Misc'), [food]);
+    expect(tagsOf('Rent'), [bills, food]);
+    expect(tagsOf('sleeve'), [bills]);
+    expect(tagsOf('QR'), isEmpty);
   });
 
   test('applying keeps the original order', () async {

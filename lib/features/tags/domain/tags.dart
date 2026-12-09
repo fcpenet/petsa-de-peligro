@@ -58,107 +58,188 @@ class TagTree {
   }
 
   /// Every tag in display order: each main tag, then its subtags.
-  List<Tag> get ordered => [
+  late final List<Tag> ordered = [
     for (final r in _roots) ...[r, ...childrenOf(r.id)],
   ];
+
+  late final Map<String, int> _rank = {
+    for (final (i, t) in ordered.indexed) t.id: i,
+  };
+
+  /// [ids] that are live tags, once each, in display order.
+  List<String> sortIds(Iterable<String> ids) =>
+      {...ids.where(byId.containsKey)}.toList()
+        ..sort((a, b) => _rank[a]!.compareTo(_rank[b]!));
+
+  /// The main tags of [ids] (a subtag stands for its main tag), once each,
+  /// in display order.
+  List<String> rootIds(Iterable<String> ids) =>
+      sortIds([for (final id in ids) ?rootOf(id)?.id]);
 }
 
-/// The tag [item] counts under: its own, else its line's, else its
-/// collection's. Tags that no longer exist are skipped.
-String? effectiveTagId(BudgetItem item, ItemTree tree, TagTree tags) {
+/// The tags [item] counts under: its own, else its line's, else its
+/// collection's (the nearest that has any). Tags that no longer exist are
+/// skipped. In display order.
+List<String> effectiveTagIds(BudgetItem item, ItemTree tree, TagTree tags) {
   BudgetItem? i = item;
   for (var hops = 0; hops < 3 && i != null; hops++) {
-    final tag = i.tagId;
-    if (tag != null && tags.byId.containsKey(tag)) return tag;
+    final live = tags.sortIds(i.tagIds);
+    if (live.isNotEmpty) return live;
     i = tree.parentOf(i);
   }
-  return null;
+  return const [];
 }
 
-/// Spending per tag: for each tag an expense counts under (null =
-/// untagged), cents per status. Collections and budget lines don't count
-/// themselves; what's under them does, plus what's left of an open one.
-Map<String?, Map<ItemStatus, int>> spendingByTag(
+/// What expenses with exactly [tagIds] add up to, per status.
+class TagSpend {
+  TagSpend(this.tagIds);
+
+  /// In display order; empty for untagged.
+  final List<String> tagIds;
+  final perStatus = {for (final s in ItemStatus.values) s: 0};
+
+  int sum(Set<ItemStatus> statuses) =>
+      [for (final s in statuses) perStatus[s]!].fold(0, (a, b) => a + b);
+}
+
+/// Spending per combination of tags (keyed by [comboKey]). Collections and
+/// budget lines don't count themselves; what's under them does, plus what's
+/// left of an open one. Each expense counts once.
+Map<String, TagSpend> spendingByTags(
   Iterable<BudgetItem> items,
   TagTree tags, {
   bool Function(BudgetItem item)? include,
 }) {
   final tree = ItemTree(items);
-  final out = <String?, Map<ItemStatus, int>>{};
+  final out = <String, TagSpend>{};
   for (final leaf in tree.leaves()) {
     if (leaf.cents == 0) continue;
     if (include != null && !include(leaf.item)) continue;
-    final tag = effectiveTagId(leaf.item, tree, tags);
-    final perStatus = out.putIfAbsent(
-      tag,
-      () => {for (final s in ItemStatus.values) s: 0},
-    );
-    perStatus[leaf.status] = perStatus[leaf.status]! + leaf.cents;
+    final ids = effectiveTagIds(leaf.item, tree, tags);
+    final spend = out.putIfAbsent(comboKey(ids), () => TagSpend(ids));
+    spend.perStatus[leaf.status] = spend.perStatus[leaf.status]! + leaf.cents;
   }
   return out;
 }
 
-/// One row of the tag report.
-class TagRow {
-  TagRow({required this.tag, required this.cents, this.subtags = const []});
+/// 'id1+id2' for a combination of tags; 'none' for no tags.
+String comboKey(List<String> ids) => ids.isEmpty ? 'none' : ids.join('+');
 
-  /// Null for untagged.
-  final Tag? tag;
+/// One slice of the tag chart: expenses with exactly this combination of
+/// main tags, or untagged ones, or several small slices folded into Other.
+class TagSlice {
+  TagSlice({
+    required this.key,
+    required this.tags,
+    required this.cents,
+    this.parts = const [],
+    this.isOther = false,
+  });
 
-  /// Including its subtags.
+  /// [comboKey] of [tags]; 'none' for untagged, 'other' for Other.
+  final String key;
+
+  /// The combination (main tags for a slice, the exact tags for a part).
+  final List<Tag> tags;
   final int cents;
 
-  /// What each subtag adds, biggest first, then (with a null tag) what's
-  /// tagged with the main tag itself. Empty when it has no subtag spending.
-  final List<TagRow> subtags;
+  /// What it's made of, biggest first: for a slice, its combinations with
+  /// subtags (empty when it has none); for Other, the slices folded in.
+  final List<TagSlice> parts;
+  final bool isOther;
+
+  bool get isUntagged => tags.isEmpty && !isOther;
+
+  /// 'Food + Misc', 'Untagged', 'Other'.
+  String get label => isOther
+      ? 'Other'
+      : tags.isEmpty
+      ? 'Untagged'
+      : tags.map((t) => t.name).join(' + ');
 }
 
-/// The report: main tags (subtags rolled up), biggest first, untagged
-/// last. Only [statuses] count.
-List<TagRow> tagReport(
-  Map<String?, Map<ItemStatus, int>> spending,
+/// The main tags that have spending in [statuses], in display order: what
+/// the chart can be filtered by.
+List<Tag> reportedMainTags(
+  Map<String, TagSpend> spending,
   TagTree tags,
   Set<ItemStatus> statuses,
 ) {
-  int sum(Map<ItemStatus, int> m) =>
-      [for (final s in statuses) m[s] ?? 0].fold(0, (a, b) => a + b);
+  final ids = <String>{
+    for (final spend in spending.values)
+      if (spend.sum(statuses) > 0) ...tags.rootIds(spend.tagIds),
+  };
+  return [for (final id in tags.sortIds(ids)) tags.byId[id]!];
+}
 
-  final direct = <String, int>{}; // main tag → tagged with it directly
-  final bySub = <String, Map<String, int>>{}; // main → subtag → cents
+/// The chart: one slice per combination of main tags (a subtag counts as its
+/// main tag; [TagSlice.parts] tells them apart), biggest first, at most
+/// [maxSlices] before the rest fold into Other, then Untagged. Only
+/// [statuses] count. With [anyOf], only combinations that include at least
+/// one of those main tags, and no Untagged.
+List<TagSlice> tagReport(
+  Map<String, TagSpend> spending,
+  TagTree tags,
+  Set<ItemStatus> statuses, {
+  Set<String> anyOf = const {},
+  int maxSlices = 7,
+}) {
+  final byRoots = <String, Map<String, int>>{}; // roots key → exact key → ¢
+  final exactIds = <String, List<String>>{};
   var untagged = 0;
-  for (final MapEntry(key: id, value: parts) in spending.entries) {
-    final cents = sum(parts);
+  for (final spend in spending.values) {
+    final cents = spend.sum(statuses);
     if (cents == 0) continue;
-    final root = tags.rootOf(id);
-    if (root == null) {
-      untagged += cents;
-    } else if (root.id == id) {
-      direct[root.id] = (direct[root.id] ?? 0) + cents;
-    } else {
-      final subs = bySub[root.id] ??= {};
-      subs[id!] = (subs[id] ?? 0) + cents;
+    final roots = tags.rootIds(spend.tagIds);
+    if (roots.isEmpty) {
+      if (anyOf.isEmpty) untagged += cents;
+      continue;
     }
+    if (anyOf.isNotEmpty && !roots.any(anyOf.contains)) continue;
+    final exact = tags.sortIds(spend.tagIds);
+    final key = comboKey(exact);
+    exactIds[key] = exact;
+    final parts = byRoots[comboKey(roots)] ??= {};
+    parts[key] = (parts[key] ?? 0) + cents;
   }
 
-  final rows = <TagRow>[
-    for (final root in tags.roots)
-      if (direct.containsKey(root.id) || bySub.containsKey(root.id))
-        () {
-          final subs = bySub[root.id] ?? const {};
-          final own = direct[root.id] ?? 0;
-          final subRows = [
-            for (final MapEntry(key: id, value: cents) in subs.entries)
-              TagRow(tag: tags.byId[id], cents: cents),
-          ]..sort((a, b) => b.cents.compareTo(a.cents));
-          return TagRow(
-            tag: root,
-            cents: own + subs.values.fold(0, (a, b) => a + b),
-            subtags: subRows.isEmpty
-                ? const []
-                : [...subRows, if (own > 0) TagRow(tag: null, cents: own)],
-          );
-        }(),
-  ]..sort((a, b) => b.cents.compareTo(a.cents));
-  if (untagged > 0) rows.add(TagRow(tag: null, cents: untagged));
-  return rows;
+  List<Tag> tagsOf(List<String> ids) => [for (final id in ids) tags.byId[id]!];
+  int biggestFirst(TagSlice a, TagSlice b) => b.cents.compareTo(a.cents);
+
+  final slices = <TagSlice>[
+    for (final MapEntry(key: key, value: parts) in byRoots.entries)
+      () {
+        final partSlices = [
+          for (final MapEntry(key: k, value: cents) in parts.entries)
+            TagSlice(key: k, tags: tagsOf(exactIds[k]!), cents: cents),
+        ]..sort(biggestFirst);
+        final onlyItself =
+            partSlices.length == 1 && partSlices.single.key == key;
+        return TagSlice(
+          key: key,
+          tags: tagsOf(key.split('+')),
+          cents: parts.values.fold(0, (a, b) => a + b),
+          parts: onlyItself ? const [] : partSlices,
+        );
+      }(),
+  ]..sort(biggestFirst);
+
+  final out = slices.length > maxSlices
+      ? [
+          ...slices.take(maxSlices - 1),
+          TagSlice(
+            key: 'other',
+            tags: const [],
+            cents: slices
+                .skip(maxSlices - 1)
+                .fold(0, (sum, s) => sum + s.cents),
+            parts: slices.skip(maxSlices - 1).toList(),
+            isOther: true,
+          ),
+        ]
+      : slices;
+  if (untagged > 0) {
+    out.add(TagSlice(key: 'none', tags: const [], cents: untagged));
+  }
+  return out;
 }

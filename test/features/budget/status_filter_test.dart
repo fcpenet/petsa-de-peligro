@@ -27,6 +27,7 @@ BudgetItem item(
   status: status,
   sortOrder: 0,
   isCollection: collection,
+  tagIds: const [],
 );
 
 void main() {

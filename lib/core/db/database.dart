@@ -29,7 +29,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.open() => AppDatabase(defaultExecutor());
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -58,10 +58,17 @@ class AppDatabase extends _$AppDatabase {
         // Created with it above when coming from before version 7.
         if (from == 7) await m.addColumn(cardShares, cardShares.holder);
       }
-      if (from < 9) {
-        await m.createTable(tags); // IF NOT EXISTS
-        if (!await _hasColumn('items', 'tag_id')) {
-          await m.addColumn(items, items.tagId);
+      if (from < 9) await m.createTable(tags); // IF NOT EXISTS
+      if (from < 10) {
+        // Several tags per expense, in place of version 9's one.
+        if (!await _hasColumn('items', 'tag_ids')) {
+          await m.addColumn(items, items.tagIds);
+        }
+        if (await _hasColumn('items', 'tag_id')) {
+          await customStatement(
+            "UPDATE items SET tag_ids = json_array(tag_id) "
+            "WHERE tag_id IS NOT NULL AND tag_ids = '[]'",
+          );
         }
       }
     },

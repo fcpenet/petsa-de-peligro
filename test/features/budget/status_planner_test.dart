@@ -26,6 +26,7 @@ BudgetItem item(
   paidAt: status == ItemStatus.paid ? (paidAt ?? _early) : null,
   sortOrder: 0,
   isCollection: false,
+  tagIds: const [],
 );
 
 Map<String, StatusPatch> plan(

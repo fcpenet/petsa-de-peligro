@@ -264,10 +264,10 @@ class BudgetRepository {
     bool isCollection = false,
     ItemStatus status = ItemStatus.planned,
     DateTime? paidAt,
-    String? tagId,
+    List<String> tagIds = const [],
   }) async {
     final id = await _insertItem(
-      tagId: tagId,
+      tagIds: tagIds,
       monthId: monthId,
       name: name,
       amountCents: amountCents,
@@ -296,7 +296,7 @@ class BudgetRepository {
     String? note,
     int? sortOrder,
     required bool isCollection,
-    String? tagId,
+    List<String> tagIds = const [],
   }) async {
     _checkAmount(amountCents);
     _checkDueDay(dueDay);
@@ -317,7 +317,7 @@ class BudgetRepository {
       sortOrder: Value(sortOrder ?? _nextSortOrder()),
       isCollection: Value(isCollection),
       status: const Value(ItemStatus.planned),
-      tagId: Value(tagId),
+      tagIds: Value(tagIds.toSet().toList()),
     );
 
     if (parentId == null) {
@@ -366,7 +366,7 @@ class BudgetRepository {
     Value<int?> dueDay = const Value.absent(),
     Value<String?> note = const Value.absent(),
     bool? isCollection,
-    Value<String?> tagId = const Value.absent(),
+    List<String>? tagIds,
   }) async {
     if (amountCents != null) _checkAmount(amountCents);
     if (dueDay.present) _checkDueDay(dueDay.value);
@@ -395,7 +395,9 @@ class BudgetRepository {
             dueDay: dueDay,
             note: note,
             isCollection: Value.absentIfNull(isCollection),
-            tagId: tagId,
+            tagIds: tagIds == null
+                ? const Value.absent()
+                : Value(tagIds.toSet().toList()),
             updatedAt: Value(_now()),
           ),
         );
@@ -1015,6 +1017,7 @@ class BudgetRepository {
     status: ItemStatus.planned,
     sortOrder: 0,
     isCollection: false,
+    tagIds: const [],
   );
 
   /// [parent] can hold [family]'s new child: a top-level collection, or a

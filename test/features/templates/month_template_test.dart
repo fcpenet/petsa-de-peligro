@@ -29,6 +29,7 @@ BudgetItem item(
   dueDay: id == 'Rent' ? 5 : null,
   sortOrder: order,
   isCollection: collection,
+  tagIds: const [],
 );
 
 Income income(String name, int cents, {bool deleted = false}) => Income(
@@ -205,5 +206,23 @@ void main() {
         throwsFormatException,
       );
     });
+  });
+
+  test('tags round-trip, and a version 9 single tag still reads', () {
+    final t = TemplateItem(name: 'Dinner', amountCents: 1, tagIds: ['a', 'b']);
+    expect(TemplateItem.fromJson(t.toJson()).tagIds, ['a', 'b']);
+    expect(
+      TemplateItem.fromJson({'name': 'x', 'amountCents': 1, 'tagId': 'a'})
+          .tagIds,
+      ['a'],
+    );
+    expect(
+      TemplateItem.fromJson({'name': 'x', 'amountCents': 1}).tagIds,
+      isEmpty,
+    );
+    expect(
+      TemplateItem(name: 'x', amountCents: 1).toJson(),
+      isNot(contains('tagIds')),
+    );
   });
 }

@@ -220,7 +220,7 @@ void main() {
     await seed.close();
     final raw = sqlite.sqlite3.open(file.path);
     raw.execute('DROP TABLE tags');
-    dropColumns(raw, 'items', ['tag_id']);
+    dropColumns(raw, 'items', ['tag_ids']);
     raw
       ..execute('PRAGMA user_version = 8')
       ..close();
@@ -228,9 +228,38 @@ void main() {
     final upgraded = AppDatabase(NativeDatabase(file));
     addTearDown(upgraded.close);
     final food = await TagRepository(upgraded).addTag('Food');
-    await TagRepository(upgraded).tagItems([ids.items['Basic']!], food);
+    await TagRepository(upgraded).setTags([ids.items['Basic']!], [food]);
     final basic = await BudgetRepository(upgraded).item(ids.items['Basic']!);
-    expect(basic.tagId, food);
+    expect(basic.tagIds, [food]);
     expect(basic.name, 'Basic', reason: 'rows survive the upgrade');
+  });
+
+  test('version 9 tags carry over to several tags per expense', () async {
+    final dir = Directory.systemTemp.createTempSync('petsa-v9');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/petsa.db');
+
+    final seed = AppDatabase(NativeDatabase(file));
+    final ids = await seedNovember(seed);
+    final food = await TagRepository(seed).addTag('Food');
+    await seed.close();
+    // Version 9: one tag_id per expense, no tag_ids.
+    final raw = sqlite.sqlite3.open(file.path);
+    dropColumns(raw, 'items', ['tag_ids']);
+    raw
+      ..execute('ALTER TABLE items ADD COLUMN tag_id TEXT')
+      ..execute('UPDATE items SET tag_id = ? WHERE id = ?', [
+        food,
+        ids.items['Basic']!,
+      ])
+      ..execute('PRAGMA user_version = 9')
+      ..close();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    addTearDown(upgraded.close);
+    final budget = BudgetRepository(upgraded);
+    expect((await budget.item(ids.items['Basic']!)).tagIds, [food]);
+    expect((await budget.item(ids.items['Rent']!)).tagIds, isEmpty);
+    expect(await TagRepository(upgraded).watchUsage().first, {food: 1});
   });
 }

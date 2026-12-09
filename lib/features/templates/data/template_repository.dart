@@ -244,8 +244,8 @@ class TemplateRepository {
           dueDay: Value(t.dueDay),
           note: Value(t.note),
           isCollection: Value(t.isCollection && parentId == null),
-          // A tag deleted since is kept but ignored, like none.
-          tagId: Value(t.tagId),
+          // Tags deleted since are kept but ignored.
+          tagIds: Value(t.tagIds),
           status: const Value(ItemStatus.planned),
           sortOrder: Value(order++),
         );

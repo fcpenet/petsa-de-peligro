@@ -15,7 +15,7 @@ class TemplateItem {
     this.note,
     this.isCollection = false,
     this.children = const [],
-    this.tagId,
+    this.tagIds = const [],
   });
 
   factory TemplateItem.fromJson(Map<String, Object?> json) => TemplateItem(
@@ -26,7 +26,11 @@ class TemplateItem {
     dueDay: json['dueDay'] as int?,
     note: json['note'] as String?,
     isCollection: json['collection'] as bool? ?? false,
-    tagId: json['tagId'] as String?,
+    // Version 9 templates kept one tag.
+    tagIds: [
+      for (final t in (json['tagIds'] as List? ?? [?json['tagId']]))
+        if (t is String) t,
+    ],
     children: [
       for (final c in (json['children'] as List? ?? const []))
         TemplateItem.fromJson((c as Map).cast()),
@@ -44,8 +48,8 @@ class TemplateItem {
   final bool isCollection;
   final List<TemplateItem> children;
 
-  /// Its tag (see `Tags`), if any.
-  final String? tagId;
+  /// Its tags (see `Tags`).
+  final List<String> tagIds;
 
   /// What this item adds to the month: a collection counts its budget or
   /// its sub-expenses, whichever is larger.
@@ -64,7 +68,7 @@ class TemplateItem {
     String? Function()? note,
     bool? isCollection,
     List<TemplateItem>? children,
-    String? Function()? tagId,
+    List<String>? tagIds,
   }) => TemplateItem(
     name: name ?? this.name,
     amountCents: amountCents ?? this.amountCents,
@@ -74,7 +78,7 @@ class TemplateItem {
     note: note == null ? this.note : note(),
     isCollection: isCollection ?? this.isCollection,
     children: children ?? this.children,
-    tagId: tagId == null ? this.tagId : tagId(),
+    tagIds: tagIds ?? this.tagIds,
   );
 
   Map<String, Object?> toJson() => {
@@ -85,7 +89,7 @@ class TemplateItem {
     if (dueDay != null) 'dueDay': dueDay,
     if (note != null) 'note': note,
     if (isCollection) 'collection': true,
-    if (tagId != null) 'tagId': tagId,
+    if (tagIds.isNotEmpty) 'tagIds': tagIds,
     if (children.isNotEmpty) 'children': [for (final c in children) c.toJson()],
   };
 }
@@ -194,7 +198,7 @@ MonthTemplate templateFromMonth({
         note: i.note,
         isCollection: i.isCollection,
         children: children,
-        tagId: i.tagId,
+        tagIds: i.tagIds,
       );
 
   return MonthTemplate(

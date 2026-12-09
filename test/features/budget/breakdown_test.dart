@@ -13,6 +13,7 @@ BudgetItem item(String id, int cents, ItemStatus status) => BudgetItem(
   status: status,
   sortOrder: 0,
   isCollection: false,
+  tagIds: const [],
   updatedAt: DateTime(2026),
 );
 

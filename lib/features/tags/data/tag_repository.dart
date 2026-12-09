@@ -23,11 +23,13 @@ class TagRepository {
 
   Stream<List<Tag>> watchTags() => _live().watch();
 
-  /// How many expenses (all months) use each tag directly.
+  /// How many expenses (all months) have each tag themselves.
   Stream<Map<String, int>> watchUsage() => _db
       .customSelect(
-        'SELECT tag_id, COUNT(*) AS n FROM items '
-        'WHERE deleted_at IS NULL AND tag_id IS NOT NULL GROUP BY tag_id',
+        'SELECT j.value AS tag_id, COUNT(DISTINCT items.id) AS n '
+        'FROM items, json_each(items.tag_ids) AS j '
+        "WHERE items.deleted_at IS NULL AND items.tag_ids <> '[]' "
+        'GROUP BY j.value',
         readsFrom: {_db.items},
       )
       .watch()
@@ -93,38 +95,60 @@ class TagRepository {
     );
   }
 
-  /// Deletes [id] and its subtags; expenses that had them become untagged
-  /// (or fall back to their collection's tag).
+  /// Deletes [id] and its subtags, taking them off the expenses that had
+  /// them (which keep their other tags, or fall back to their collection's).
   Future<void> deleteTag(String id) async {
     final all = await tags();
     _find(all, id);
-    final ids = [
+    final ids = {
       id,
       for (final t in all)
         if (t.parentId == id) t.id,
-    ];
+    };
     final now = DateTime.now();
     await _db.transaction(() async {
-      await (_db.update(
-        _db.items,
-      )..where((i) => i.tagId.isIn(ids) & i.deletedAt.isNull())).write(
-        ItemsCompanion(tagId: const Value(null), updatedAt: Value(now)),
-      );
+      for (final item in await _tagged()) {
+        if (!item.tagIds.any(ids.contains)) continue;
+        await (_db.update(_db.items)..where((i) => i.id.equals(item.id))).write(
+          ItemsCompanion(
+            tagIds: Value([
+              for (final t in item.tagIds)
+                if (!ids.contains(t)) t,
+            ]),
+            updatedAt: Value(now),
+          ),
+        );
+      }
       await (_db.update(_db.tags)..where((t) => t.id.isIn(ids))).write(
         TagsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
       );
     });
   }
 
-  /// Sets the tag of several expenses at once (null clears it).
-  Future<void> tagItems(Iterable<String> itemIds, String? tagId) async {
+  /// Live expenses with at least one tag.
+  Future<List<BudgetItem>> _tagged() =>
+      (_db.select(_db.items)..where(
+            (i) =>
+                i.deletedAt.isNull() &
+                const CustomExpression<bool>("items.tag_ids <> '[]'"),
+          ))
+          .get();
+
+  /// Sets the tags of several expenses at once ([] clears them).
+  Future<void> setTags(Iterable<String> itemIds, List<String> tagIds) async {
     final ids = itemIds.toList();
     if (ids.isEmpty) return;
-    if (tagId != null) _find(await tags(), tagId);
+    final all = await tags();
+    for (final t in tagIds) {
+      _find(all, t);
+    }
     await (_db.update(
       _db.items,
     )..where((i) => i.id.isIn(ids) & i.deletedAt.isNull())).write(
-      ItemsCompanion(tagId: Value(tagId), updatedAt: Value(DateTime.now())),
+      ItemsCompanion(
+        tagIds: Value(tagIds.toSet().toList()),
+        updatedAt: Value(DateTime.now()),
+      ),
     );
   }
 

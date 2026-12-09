@@ -29,6 +29,7 @@ BudgetItem item(
   paidAt: status == ItemStatus.paid ? _t : null,
   sortOrder: 0,
   isCollection: collection,
+  tagIds: const [],
   paidFromAccountId: paidFrom,
 );
 

@@ -12,6 +12,7 @@ import 'package:petsa/core/db/database.dart';
 import 'package:petsa/core/db/turso/turso_database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
 import 'package:petsa/features/budget/data/budget_repository.dart';
+import 'package:petsa/features/tags/data/tag_repository.dart';
 
 import '../features/budget/budget_repository_suite.dart';
 import '../helpers/units.dart';
@@ -21,6 +22,7 @@ const _token = String.fromEnvironment('TURSO_TEST_TOKEN');
 const _configured = _url != '' && _token != '';
 
 const _tables = [
+  'tags',
   'templates',
   'transfers',
   'items',
@@ -47,6 +49,38 @@ Future<AppDatabase> openFreshTursoDatabase() async {
 void main() {
   group('Turso', () {
     budgetRepositoryTests(openFreshTursoDatabase);
+
+    test('version 9 tags carry over; several tags per expense', () async {
+      final fresh = await openFreshTursoDatabase();
+      final month = await BudgetRepository(fresh).ensureMonth('2026-11');
+      final rent = await BudgetRepository(fresh)
+          .addItem(monthId: month.id, name: 'Rent', amountCents: php(25000));
+      final food = await TagRepository(fresh).addTag('Food');
+      // Back to version 9: one tag_id per expense.
+      await fresh.customStatement('ALTER TABLE items DROP COLUMN tag_ids');
+      await fresh.customStatement('ALTER TABLE items ADD COLUMN tag_id TEXT');
+      await fresh.customStatement('UPDATE items SET tag_id = ? WHERE id = ?', [
+        food,
+        rent,
+      ]);
+      await fresh.customStatement(
+        'UPDATE __drift_user_version SET user_version = 9',
+      );
+      await fresh.close();
+
+      final db = AppDatabase(TursoDatabase(url: _url, authToken: _token));
+      addTearDown(db.close);
+      final budget = BudgetRepository(db);
+      final tags = TagRepository(db);
+      expect((await budget.item(rent)).tagIds, [food]);
+
+      final bills = await tags.addTag('Bills');
+      await tags.setTags([rent], [bills, food]);
+      expect((await budget.item(rent)).tagIds, [bills, food]);
+      expect(await tags.watchUsage().first, {bills: 1, food: 1});
+      await tags.deleteTag(food);
+      expect((await budget.item(rent)).tagIds, [bills]);
+    });
 
     test('latency of common operations', () async {
       final db = await openFreshTursoDatabase();

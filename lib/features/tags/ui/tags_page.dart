@@ -58,10 +58,12 @@ class _TagList extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
               child: Text(
-                'Tag expenses (Food, Transpo…) to see where money goes in '
-                'Charts › By tag. A subtag, like Food › Groceries, adds up '
-                'under its main tag. Sub-expenses use their collection’s '
-                'tag unless they have their own.',
+                'Tag expenses (Food, Alcohol…) to see where money goes in '
+                'Charts › By tag. An expense can have several tags; each '
+                'combination, like Food + Alcohol, is its own slice. A '
+                'subtag, like Food › Groceries, counts under its main tag. '
+                'Sub-expenses use their collection’s tags unless they have '
+                'their own.',
                 style: theme.textTheme.bodySmall,
               ),
             ),
@@ -236,8 +238,8 @@ class _TagMenu extends ConsumerWidget {
         if (subs.isNotEmpty)
           'Its ${subs.length} subtag${subs.length == 1 ? '' : 's'} go too.',
         if (used > 0)
-          '$used expense${used == 1 ? '' : 's'} will be untagged (or use '
-              'their collection’s tag).',
+          'It comes off $used expense${used == 1 ? '' : 's'} (they keep '
+              'any other tags).',
       ].join(' ').ifEmpty(null),
     );
     if (!ok || !context.mounted) return;

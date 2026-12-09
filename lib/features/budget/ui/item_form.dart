@@ -85,7 +85,7 @@ class _ItemFormState extends ConsumerState<ItemForm> {
   late DateTime _paidAt = _existing?.paidAt ?? DateTime.now();
   late String? _paidFrom = _existing?.paidFromAccountId;
   late DateTime _chargedAt = _existing?.chargedAt ?? DateTime.now();
-  late String? _tagId = _existing?.tagId;
+  late List<String> _tagIds = [...?_existing?.tagIds];
 
   bool _saving = false;
   String? _error;
@@ -156,7 +156,7 @@ class _ItemFormState extends ConsumerState<ItemForm> {
           dueDay: dueDay,
           note: note,
           isCollection: collection,
-          tagId: _tagId,
+          tagIds: _tagIds,
         );
         if (collection && status != ItemStatus.planned) {
           await _repo.setStatus(id, status, paidAt: _paidAt);
@@ -183,9 +183,7 @@ class _ItemFormState extends ConsumerState<ItemForm> {
           dueDay: Value(dueDay),
           note: Value(note),
           isCollection: collection == existing.isCollection ? null : collection,
-          tagId: _tagId == existing.tagId
-              ? const Value.absent()
-              : Value(_tagId),
+          tagIds: _sameTags(_tagIds, existing.tagIds) ? null : _tagIds,
         );
         if (!movesOut && parentId != existing.parentId) {
           await _repo.setParent(existing.id, parentId);
@@ -444,12 +442,15 @@ class _ItemFormState extends ConsumerState<ItemForm> {
           const SizedBox(height: 12),
           _TagField(
             tags: tags,
-            value: _tagId,
+            value: _tagIds,
             inherited: parent == null
-                ? null
-                : tags.label(effectiveTagId(parent, tree, tags)),
+                ? const []
+                : [
+                    for (final id in effectiveTagIds(parent, tree, tags))
+                      tags.byId[id]!.name,
+                  ],
             inheritedFrom: parent?.name,
-            onChanged: (v) => setState(() => _tagId = v),
+            onChanged: (v) => setState(() => _tagIds = v),
           ),
           const SizedBox(height: 12),
           AmountField(
@@ -686,7 +687,11 @@ class _ItemFormState extends ConsumerState<ItemForm> {
 bool _sameDay(DateTime a, DateTime? b) =>
     b != null && a.year == b.year && a.month == b.month && a.day == b.day;
 
-/// The expense's tag, with a button to make a new one on the spot.
+bool _sameTags(List<String> a, List<String> b) =>
+    a.length == b.length && a.toSet().containsAll(b);
+
+/// The expense's tags (any number), with a chip to make a new one on the
+/// spot.
 class _TagField extends ConsumerWidget {
   const _TagField({
     required this.tags,
@@ -697,81 +702,57 @@ class _TagField extends ConsumerWidget {
   });
 
   final TagTree tags;
-  final String? value;
+  final List<String> value;
 
-  /// The tag it gets from its collection (or line) when it has none.
-  final String? inherited;
+  /// Names of the tags it gets from its collection (or line) when it has
+  /// none of its own.
+  final List<String> inherited;
   final String? inheritedFrom;
-  final ValueChanged<String?> onChanged;
+  final ValueChanged<List<String>> onChanged;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // A tag deleted since it was set shows as none.
-    final current = tags.byId.containsKey(value) ? value : null;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: KeyedSubtree(
-            key: const Key('field-tag'),
-            child: DropdownButtonFormField<String?>(
-              // Rebuilt when a new tag is picked from the button beside it.
-              key: ValueKey('field-tag-$current-${tags.byId.length}'),
-              initialValue: current,
-              isExpanded: true,
-              decoration: InputDecoration(
-                labelText: 'Tag',
-                helperText: current == null && inherited != null
-                    ? 'Uses $inherited from $inheritedFrom'
-                    : tags.isEmpty
-                    ? 'Make tags like Food or Transpo for reports'
-                    : null,
+    // Tags deleted since they were set don't show.
+    final current = tags.sortIds(value);
+    return InputDecorator(
+      key: const Key('field-tag'),
+      decoration: InputDecoration(
+        labelText: 'Tags',
+        border: InputBorder.none,
+        contentPadding: const EdgeInsets.only(top: 8),
+        helperText: current.isEmpty && inherited.isNotEmpty
+            ? 'Uses ${inherited.join(' + ')} from $inheritedFrom'
+            : tags.isEmpty
+            ? 'Make tags like Food or Alcohol for reports'
+            : null,
+        helperMaxLines: 2,
+      ),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final t in tags.ordered)
+            FilterChip(
+              key: ValueKey('tag-chip-${t.id}'),
+              label: Text(tags.label(t.id)!),
+              selected: current.contains(t.id),
+              visualDensity: VisualDensity.compact,
+              onSelected: (on) => onChanged(
+                on ? [...current, t.id] : ([...current]..remove(t.id)),
               ),
-              items: [
-                DropdownMenuItem<String?>(
-                  key: const Key('tag-option-none'),
-                  value: null,
-                  child: Text(
-                    inherited == null ? 'No tag' : 'Same as $inheritedFrom',
-                  ),
-                ),
-                for (final t in tags.ordered)
-                  DropdownMenuItem<String?>(
-                    key: ValueKey('tag-option-${t.id}'),
-                    value: t.id,
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        left: t.parentId == null ? 0 : 16,
-                      ),
-                      child: Text(
-                        t.parentId == null ? t.name : '› ${t.name}',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-              ],
-              selectedItemBuilder: (_) => [
-                Text(inherited == null ? 'No tag' : 'Same as $inheritedFrom'),
-                for (final t in tags.ordered)
-                  Text(tags.label(t.id)!, overflow: TextOverflow.ellipsis),
-              ],
-              onChanged: onChanged,
             ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: IconButton(
+          ActionChip(
             key: const Key('field-tag-new'),
-            tooltip: 'New tag',
-            icon: const Icon(Icons.new_label_outlined),
+            avatar: const Icon(Icons.add, size: 18),
+            label: const Text('New tag'),
+            visualDensity: VisualDensity.compact,
             onPressed: () async {
               final id = await showTagNameDialog(context, ref);
-              if (id != null) onChanged(id);
+              if (id != null) onChanged([...current, id]);
             },
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
