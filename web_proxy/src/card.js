@@ -106,6 +106,23 @@ export function chargeDay(item, ym) {
   return `${ym}-${String(day).padStart(2, '0')}`;
 }
 
+/**
+ * [charges] newest first: by [chargeDay] (each one's month from
+ * [yearMonthOf]), then by the time it was charged or paid, then by name.
+ */
+export function newestFirst(charges, yearMonthOf) {
+  const when = (c) => (c.status === 'charged' || c.status === 'paid'
+    ? c.charged_at ?? (c.status === 'paid' ? c.paid_at : null)
+    : null) ?? 0;
+  return charges
+    .map((c) => ({ c, day: chargeDay(c, yearMonthOf(c)), at: when(c) }))
+    .sort((a, b) =>
+      (a.day < b.day ? 1 : a.day > b.day ? -1 : 0) ||
+      b.at - a.at ||
+      a.c.name.localeCompare(b.c.name))
+    .map((x) => x.c);
+}
+
 /** A valid ?from=&to= range (swapped if backwards), or null. */
 export function parseRange(from, to) {
   if (!DAY_RE.test(from || '') || !DAY_RE.test(to || '')) return null;
@@ -353,10 +370,14 @@ export async function handleCard(request, env, token, fetchImpl = fetch, now = n
           inRange.map((m) => m.id),
         ]])
         : [[]];
-      const charges = cardCharges(items, card.id, card.holder ?? null).filter((c) => {
-        const day = chargeDay(c, yearMonthOf.get(c.month_id));
-        return day >= range.from && day <= range.to;
-      });
+      const ymOf = (c) => yearMonthOf.get(c.month_id);
+      const charges = newestFirst(
+        cardCharges(items, card.id, card.holder ?? null).filter((c) => {
+          const day = chargeDay(c, ymOf(c));
+          return day >= range.from && day <= range.to;
+        }),
+        ymOf,
+      );
       const month = range.to.slice(0, 7);
       return html(200, renderCard({
         cardName: card.name,
@@ -394,7 +415,7 @@ export async function handleCard(request, env, token, fetchImpl = fetch, now = n
       holder: card.holder ?? null,
       month,
       months: months.length ? months : [month],
-      charges: cardCharges(items, card.id, card.holder ?? null),
+      charges: newestFirst(cardCharges(items, card.id, card.holder ?? null), () => month),
     }));
   } catch {
     return html(502, page('Try again', `

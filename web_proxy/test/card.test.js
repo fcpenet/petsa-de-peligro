@@ -9,6 +9,7 @@ import {
   formatPeso,
   handleCard,
   manilaMonth,
+  newestFirst,
   parseRange,
 } from '../src/card.js';
 
@@ -285,4 +286,27 @@ test('range helpers', () => {
   assert.equal(chargeDay({ status: 'paid', paid_at: noon('2026-12-05') }, '2026-12'), '2026-12-05');
   assert.equal(chargeDay({ status: 'planned', due_day: 31 }, '2026-11'), '2026-11-30');
   assert.equal(chargeDay({ status: 'allotted', due_day: null }, '2026-11'), '2026-11-01');
+});
+
+test('charges are listed newest first', async () => {
+  const supp = [
+    item({ id: 'supp', name: 'Supplementary · May Ann', amount_cents: 0, account_id: JCB, is_collection: 1, note: 'Added from RCBC texts for MAY ANN P MINA', status: 'charged' }),
+    item({ id: 'a', name: 'Dec 3 lunch', amount_cents: 100, parent_id: 'supp', status: 'charged', charged_at: noon('2026-12-03') }),
+    item({ id: 'b', name: 'Dec 9 grocery', amount_cents: 200, parent_id: 'supp', status: 'charged', charged_at: noon('2026-12-09') }),
+    item({ id: 'c', name: 'Dec 5 paid', amount_cents: 300, parent_id: 'supp', status: 'paid', charged_at: noon('2026-12-05'), paid_at: noon('2026-12-20') }),
+    item({ id: 'd', name: 'Dec 9 early', amount_cents: 400, parent_id: 'supp', status: 'charged', charged_at: noon('2026-12-09') - 3600 }),
+  ];
+  const turso = fakeTurso({ cards: [{ id: JCB, name: 'RCBC Card', holder: 'MAY ANN P MINA' }], items: supp });
+  const page = await (await handleCard(get(), env, TOKEN, turso.impl, DEC_7)).text();
+  const order = ['Dec 9 grocery', 'Dec 9 early', 'Dec 5 paid', 'Dec 3 lunch'].map((n) => page.indexOf(n));
+  assert.ok(order.every((i) => i > 0));
+  assert.deepEqual([...order].sort((x, y) => x - y), order);
+
+  // In a range too, across months; not-yet-charged ones sit on their due day.
+  const ranged = newestFirst([
+    { name: 'Nov 20', status: 'charged', charged_at: noon('2026-11-20'), ym: '2026-11' },
+    { name: 'Due 10', status: 'planned', due_day: 10, ym: '2026-12' },
+    { name: 'Dec 1', status: 'charged', charged_at: noon('2026-12-01'), ym: '2026-12' },
+  ], (c) => c.ym);
+  assert.deepEqual(ranged.map((c) => c.name), ['Due 10', 'Dec 1', 'Nov 20']);
 });
