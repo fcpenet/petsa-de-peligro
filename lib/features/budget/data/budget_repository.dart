@@ -264,8 +264,10 @@ class BudgetRepository {
     bool isCollection = false,
     ItemStatus status = ItemStatus.planned,
     DateTime? paidAt,
+    String? tagId,
   }) async {
     final id = await _insertItem(
+      tagId: tagId,
       monthId: monthId,
       name: name,
       amountCents: amountCents,
@@ -294,6 +296,7 @@ class BudgetRepository {
     String? note,
     int? sortOrder,
     required bool isCollection,
+    String? tagId,
   }) async {
     _checkAmount(amountCents);
     _checkDueDay(dueDay);
@@ -314,6 +317,7 @@ class BudgetRepository {
       sortOrder: Value(sortOrder ?? _nextSortOrder()),
       isCollection: Value(isCollection),
       status: const Value(ItemStatus.planned),
+      tagId: Value(tagId),
     );
 
     if (parentId == null) {
@@ -362,6 +366,7 @@ class BudgetRepository {
     Value<int?> dueDay = const Value.absent(),
     Value<String?> note = const Value.absent(),
     bool? isCollection,
+    Value<String?> tagId = const Value.absent(),
   }) async {
     if (amountCents != null) _checkAmount(amountCents);
     if (dueDay.present) _checkDueDay(dueDay.value);
@@ -390,6 +395,7 @@ class BudgetRepository {
             dueDay: dueDay,
             note: note,
             isCollection: Value.absentIfNull(isCollection),
+            tagId: tagId,
             updatedAt: Value(_now()),
           ),
         );

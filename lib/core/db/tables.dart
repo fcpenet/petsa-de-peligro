@@ -114,6 +114,18 @@ class Items extends Table with SyncColumns {
   TextColumn get note => text().nullable()();
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
   BoolColumn get isCollection => boolean().withDefault(const Constant(false))();
+
+  /// What it's for (Food, Transpo…), for reports. Null: its collection's
+  /// tag, if any (see `effectiveTagId`).
+  TextColumn get tagId => text().nullable().references(Tags, #id)();
+}
+
+/// A label for reports, like Food or Transpo. A tag with a [parentId] is a
+/// subtag (Food › Groceries); there are only those two levels.
+class Tags extends Table with SyncColumns {
+  TextColumn get name => text().withLength(min: 1, max: 40)();
+  TextColumn get parentId => text().nullable().references(Tags, #id)();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
 }
 
 /// Money moved between two accounts, e.g. to cover an expense that was

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:petsa/app/app.dart';
 import 'package:petsa/app/providers.dart';
 import 'package:petsa/core/db/database.dart';
+import 'package:petsa/features/summary/domain/saved_range.dart';
 
 /// Desktop: wide enough for the side rail, tall enough that every section of
 /// the budget list is built.
@@ -24,6 +25,7 @@ Future<GoRouter> pumpApp(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  SavedRange.set(null); // Each test starts with no remembered range.
   final router = buildRouter(clock: () => DateTime(2026, 11, 15));
   await tester.pumpWidget(
     ProviderScope(

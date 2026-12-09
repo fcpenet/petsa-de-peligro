@@ -10,6 +10,7 @@ import '../../accounts/ui/account_form.dart';
 import '../../budget/data/budget_repository.dart';
 import '../../budget/domain/imported.dart';
 import '../domain/account_summary.dart';
+import '../domain/saved_range.dart';
 
 /// The month (or a date range) by account, with credit cards on their own.
 /// Routes: `/summary/:yearMonth` and `/summary/range?from=…&to=…`.
@@ -50,7 +51,9 @@ class SummaryPage extends ConsumerWidget {
       helpText: 'Summary for these dates',
     );
     if (picked != null && context.mounted) {
-      context.go(rangeLocation((from: picked.start, to: picked.end)));
+      final range = (from: picked.start, to: picked.end);
+      SavedRange.set(range);
+      context.go(rangeLocation(range));
     }
   }
 
@@ -79,9 +82,12 @@ class SummaryPage extends ConsumerWidget {
                 key: const Key('summary-range-clear'),
                 tooltip: 'Back to month view',
                 icon: const Icon(Icons.close),
-                onPressed: () => context.go(
-                  '/summary/${BudgetRepository.yearMonthOf(range.to)}',
-                ),
+                onPressed: () {
+                  SavedRange.set(null);
+                  context.go(
+                    '/summary/${BudgetRepository.yearMonthOf(range.to)}',
+                  );
+                },
               ),
       ),
       body: range == null

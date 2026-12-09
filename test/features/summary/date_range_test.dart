@@ -5,6 +5,10 @@ import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
 import 'package:petsa/features/budget/data/budget_repository.dart';
 import 'package:petsa/features/summary/domain/account_summary.dart';
+import 'package:petsa/features/summary/domain/saved_range.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:petsa/app/app.dart';
+import 'package:petsa/app/providers.dart';
 
 import '../../helpers/app_harness.dart';
 import '../../helpers/november.dart';
@@ -261,6 +265,68 @@ void main() {
       expect(
         router.routerDelegate.currentConfiguration.uri.path,
         '/summary/2026-11',
+      );
+      await closeApp(tester, db);
+    });
+
+    testWidgets('a picked range stays the default, even after a refresh', (
+      tester,
+    ) async {
+      var router = await pumpApp(tester, db, location: '/summary/2026-11');
+      await tester.tap(find.byKey(const Key('summary-range')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(SavedRange.get(), (
+        from: DateTime(2026, 11, 1),
+        to: DateTime(2026, 11, 30),
+      ));
+      const saved = '/summary/range?from=2026-11-01&to=2026-11-30';
+
+      // The menu, a month link and Charts all open on it.
+      await tester.tap(find.byKey(const Key('nav-budget')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('nav-summary')));
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), saved);
+      router.go('/summary/2026-12');
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), saved);
+      await tester.tap(find.byKey(const Key('nav-charts')));
+      await tester.pumpAndSettle();
+      expect(
+        router.routerDelegate.currentConfiguration.uri.toString(),
+        '/charts/range?from=2026-11-01&to=2026-11-30',
+      );
+
+      // A refresh: a new app on a month URL, with the range still saved.
+      final store = SavedRange.get();
+      await tester.pumpWidget(const SizedBox());
+      router = buildRouter(clock: () => DateTime(2026, 11, 15));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [databaseProvider.overrideWithValue(db)],
+          child: PetsaApp(router: router),
+        ),
+      );
+      SavedRange.set(store);
+      router.go('/summary/2026-11');
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), saved);
+
+      // Back to month view forgets it.
+      await tester.tap(find.byKey(const Key('summary-range-clear')));
+      await tester.pumpAndSettle();
+      expect(SavedRange.get(), isNull);
+      expect(
+        router.routerDelegate.currentConfiguration.uri.path,
+        '/summary/2026-11',
+      );
+      await tester.tap(find.byKey(const Key('nav-charts')));
+      await tester.pumpAndSettle();
+      expect(
+        router.routerDelegate.currentConfiguration.uri.path,
+        '/charts/2026-11',
       );
       await closeApp(tester, db);
     });

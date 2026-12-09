@@ -5,9 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
 import 'package:petsa/features/budget/data/budget_repository.dart';
+import 'package:petsa/features/tags/data/tag_repository.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import '../../helpers/legacy_schema.dart';
+import '../../helpers/november.dart';
 import '../../helpers/units.dart';
 
 void main() {
@@ -206,5 +208,29 @@ void main() {
     final share = await AccountRepository(upgraded)
         .createCardShare(card, holder: 'MAY ANN P MINA');
     expect(share.holder, 'MAY ANN P MINA');
+  });
+
+  test('version 8 gains tags', () async {
+    final dir = Directory.systemTemp.createTempSync('petsa-v8');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/petsa.db');
+
+    final seed = AppDatabase(NativeDatabase(file));
+    final ids = await seedNovember(seed);
+    await seed.close();
+    final raw = sqlite.sqlite3.open(file.path);
+    raw.execute('DROP TABLE tags');
+    dropColumns(raw, 'items', ['tag_id']);
+    raw
+      ..execute('PRAGMA user_version = 8')
+      ..close();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    addTearDown(upgraded.close);
+    final food = await TagRepository(upgraded).addTag('Food');
+    await TagRepository(upgraded).tagItems([ids.items['Basic']!], food);
+    final basic = await BudgetRepository(upgraded).item(ids.items['Basic']!);
+    expect(basic.tagId, food);
+    expect(basic.name, 'Basic', reason: 'rows survive the upgrade');
   });
 }

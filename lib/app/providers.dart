@@ -4,6 +4,7 @@ import '../core/db/database.dart';
 import '../features/accounts/data/account_repository.dart';
 import '../features/budget/data/budget_repository.dart';
 import '../features/summary/domain/account_summary.dart' show DayRange;
+import '../features/tags/data/tag_repository.dart';
 import '../features/templates/data/template_repository.dart';
 
 /// The app database. Overridden in tests with an in-memory database.
@@ -142,3 +143,17 @@ final spanTopUpsProvider =
           .watch(budgetRepositoryProvider)
           .watchTopUpsInMonths(span.from, span.to),
     );
+
+final tagRepositoryProvider = Provider<TagRepository>(
+  (ref) => TagRepository(ref.watch(databaseProvider)),
+);
+
+/// Live tags (main tags and subtags).
+final tagsProvider = StreamProvider<List<Tag>>(
+  (ref) => ref.watch(tagRepositoryProvider).watchTags(),
+);
+
+/// How many expenses use each tag directly.
+final tagUsageProvider = StreamProvider<Map<String, int>>(
+  (ref) => ref.watch(tagRepositoryProvider).watchUsage(),
+);

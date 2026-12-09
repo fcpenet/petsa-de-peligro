@@ -11,6 +11,8 @@ import '../../../core/money.dart';
 import '../../../core/ui/adaptive.dart';
 import '../../budget/data/budget_repository.dart';
 import '../../summary/domain/account_summary.dart';
+import '../../summary/domain/saved_range.dart';
+import '../../tags/domain/tags.dart';
 import '../domain/chart_data.dart';
 
 /// Charts for a month or a date range: status, accounts, month by month and
@@ -59,7 +61,9 @@ class ChartsPage extends ConsumerWidget {
       helpText: 'Charts for these dates',
     );
     if (picked != null && context.mounted) {
-      context.go(rangeLocation((from: picked.start, to: picked.end)));
+      final range = (from: picked.start, to: picked.end);
+      SavedRange.set(range);
+      context.go(rangeLocation(range));
     }
   }
 
@@ -88,9 +92,12 @@ class ChartsPage extends ConsumerWidget {
                 key: const Key('charts-range-clear'),
                 tooltip: 'Back to month view',
                 icon: const Icon(Icons.close),
-                onPressed: () => context.go(
-                  '/charts/${BudgetRepository.yearMonthOf(range.to)}',
-                ),
+                onPressed: () {
+                  SavedRange.set(null);
+                  context.go(
+                    '/charts/${BudgetRepository.yearMonthOf(range.to)}',
+                  );
+                },
               ),
         actions: [
           IconButton(
@@ -127,6 +134,7 @@ class _MonthCharts extends ConsumerWidget {
       return const Center(child: CircularProgressIndicator());
     }
     return _ChartList(
+      items: items.requireValue,
       data: chartDataFor(items.requireValue),
       accounts: accounts.requireValue,
       trend: monthsEndingAt(month.yearMonth, ChartsPage.trendMonths),
@@ -156,20 +164,22 @@ class _RangeCharts extends ConsumerWidget {
       BudgetRepository.yearMonthOf(range.from),
       BudgetRepository.yearMonthOf(range.to),
     );
+    final all = [for (final (item, _) in rows.requireValue) item];
+    bool inRange(BudgetItem i) =>
+        isInRange(itemDate(i, yearMonthOf[i.monthId]!), range);
     return _ChartList(
-      data: chartDataFor(
-        [for (final (item, _) in rows.requireValue) item],
-        include: (i) => isInRange(itemDate(i, yearMonthOf[i.monthId]!), range),
-      ),
+      items: all,
+      include: inRange,
+      data: chartDataFor(all, include: inRange),
       accounts: accounts.requireValue,
       trend: months.length > ChartsPage.maxTrendMonths
           ? months.sublist(months.length - ChartsPage.maxTrendMonths)
           : months,
       emptyText: 'Nothing paid or due in these dates.',
       note:
-          'Paid expenses count on their payment date; unpaid ones on their '
-          'due day, or the 1st of their month. Month by month shows whole '
-          'months.',
+          'Card charges count on the day they were charged; other paid '
+          'expenses on their payment date; unpaid ones on their due day, or '
+          'the 1st of their month. Month by month shows whole months.',
     );
   }
 }
@@ -243,6 +253,8 @@ String _percent(int part, int total) =>
 
 class _ChartList extends StatelessWidget {
   const _ChartList({
+    required this.items,
+    this.include,
     required this.data,
     required this.accounts,
     required this.trend,
@@ -250,6 +262,9 @@ class _ChartList extends StatelessWidget {
     this.note,
   });
 
+  /// The expenses charted, and which of them count (for the tag report).
+  final List<BudgetItem> items;
+  final bool Function(BudgetItem)? include;
   final ChartData data;
   final List<Account> accounts;
   final List<String> trend;
@@ -288,6 +303,7 @@ class _ChartList extends StatelessWidget {
             ],
             _TrendCard(yearMonths: trend),
             if (!data.isEmpty) _WhereCard(data: data),
+            if (!data.isEmpty) _TagCard(items: items, include: include),
           ],
         ),
       ),
@@ -524,22 +540,29 @@ class _AccountsCard extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
+                        flex: 2,
                         child: Text(
                           name[id] ?? 'No account',
                           style: theme.textTheme.bodyMedium,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      Text(
-                        () {
-                          final left = sum(parts) - parts[ItemStatus.paid]!;
-                          return left == 0
-                              ? '${formatPeso(sum(parts))} · all paid'
-                              : '${formatPeso(left)} left of '
-                                    '${formatPeso(sum(parts))}';
-                        }(),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                      const SizedBox(width: 8),
+                      // Wraps on a narrow phone rather than overflowing.
+                      Flexible(
+                        flex: 3,
+                        child: Text(
+                          () {
+                            final left = sum(parts) - parts[ItemStatus.paid]!;
+                            return left == 0
+                                ? '${formatPeso(sum(parts))} · all paid'
+                                : '${formatPeso(left)} left of '
+                                      '${formatPeso(sum(parts))}';
+                          }(),
+                          textAlign: TextAlign.end,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     ],
@@ -1002,5 +1025,194 @@ class _WhereCardState extends State<_WhereCard> {
               ),
       ),
     );
+  }
+}
+
+// -------------------------------------------------------------------- tags
+
+/// Spending per tag, subtags rolled up into their main tag (tap to see
+/// them), filtered by status.
+class _TagCard extends ConsumerStatefulWidget {
+  const _TagCard({required this.items, this.include});
+
+  final List<BudgetItem> items;
+  final bool Function(BudgetItem)? include;
+
+  @override
+  ConsumerState<_TagCard> createState() => _TagCardState();
+}
+
+class _TagCardState extends ConsumerState<_TagCard> {
+  Set<ItemStatus> _statuses = ItemStatus.values.toSet();
+  final _open = <String>{};
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tags = TagTree(ref.watch(tagsProvider).value ?? const []);
+    final spending = spendingByTag(widget.items, tags, include: widget.include);
+    final rows = tagReport(spending, tags, _statuses);
+    final total = rows.fold(0, (s, r) => s + r.cents);
+    final scale = rows.fold(0, (m, r) => math.max(m, r.cents));
+    final bar = theme.colorScheme.primary;
+
+    Widget line(
+      TagRow row, {
+      required bool sub,
+      VoidCallback? onTap,
+      bool? open,
+      Key? key,
+      String? label,
+    }) {
+      final name = label ?? row.tag?.name ?? 'Untagged';
+      return InkWell(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(sub ? 28 : 0, 6, 0, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  if (open != null)
+                    Icon(open ? Icons.expand_less : Icons.expand_more, size: 18)
+                  else if (!sub)
+                    const SizedBox(width: 18),
+                  if (!sub) const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      name,
+                      overflow: TextOverflow.ellipsis,
+                      style: sub
+                          ? theme.textTheme.bodySmall
+                          : theme.textTheme.bodyMedium?.copyWith(
+                              fontStyle: row.tag == null
+                                  ? FontStyle.italic
+                                  : null,
+                            ),
+                    ),
+                  ),
+                  Text(
+                    '${formatPeso(row.cents)} · ${_percent(row.cents, total)}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: EdgeInsets.only(left: sub ? 0 : 22),
+                child: LayoutBuilder(
+                  builder: (_, c) => Align(
+                    alignment: Alignment.centerLeft,
+                    child: Tooltip(
+                      message: '$name ${formatPeso(row.cents)}',
+                      child: Container(
+                        height: sub ? 8 : 12,
+                        width: scale == 0
+                            ? 0
+                            : math.max(4, c.maxWidth * row.cents / scale),
+                        decoration: BoxDecoration(
+                          color: row.tag == null && !sub
+                              ? otherColor(context)
+                              : sub
+                              ? bar.withValues(alpha: 0.55)
+                              : bar,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return _ChartCard(
+      key: const Key('chart-tags'),
+      title: 'By tag',
+      subtitle: tags.isEmpty
+          ? 'Tag expenses (Food, Transpo…) to see where the money goes'
+          : '${formatPeso(total)} in ${_statusSummary()}',
+      trailing: TextButton.icon(
+        key: const Key('manage-tags'),
+        onPressed: () => context.go('/tags'),
+        icon: const Icon(Icons.label_outline, size: 18),
+        label: const Text('Tags'),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final s in ItemStatus.values)
+                FilterChip(
+                  key: Key('tag-status-${s.name}'),
+                  label: Text(statusLabels[s]!),
+                  selected: _statuses.contains(s),
+                  onSelected: (on) => setState(() {
+                    _statuses = on
+                        ? {..._statuses, s}
+                        : ({..._statuses}..remove(s));
+                  }),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (rows.isEmpty)
+            Padding(
+              key: const Key('tags-report-empty'),
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                _statuses.isEmpty
+                    ? 'Pick at least one status.'
+                    : 'Nothing ${_statusSummary()} here.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          for (final row in rows) ...[
+            line(
+              row,
+              sub: false,
+              key: Key('tag-row-${row.tag?.id ?? 'none'}'),
+              open: row.subtags.isEmpty ? null : _open.contains(row.tag!.id),
+              onTap: row.subtags.isEmpty
+                  ? null
+                  : () => setState(() {
+                      final id = row.tag!.id;
+                      if (!_open.remove(id)) _open.add(id);
+                    }),
+            ),
+            if (row.subtags.isNotEmpty && _open.contains(row.tag!.id))
+              for (final sub in row.subtags)
+                line(
+                  sub,
+                  sub: true,
+                  label: sub.tag == null ? 'Just ${row.tag!.name}' : null,
+                  key: Key('tag-sub-${row.tag!.id}-${sub.tag?.id ?? 'own'}'),
+                ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 'paid and charged', 'all statuses'…
+  String _statusSummary() {
+    if (_statuses.length == ItemStatus.values.length) return 'all statuses';
+    final names = [
+      for (final s in ItemStatus.values)
+        if (_statuses.contains(s)) statusLabels[s]!.toLowerCase(),
+    ];
+    if (names.length <= 1) return names.join();
+    return '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
   }
 }

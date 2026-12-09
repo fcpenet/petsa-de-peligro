@@ -100,6 +100,7 @@ class _TemplateItemFormState extends ConsumerState<TemplateItemForm> {
         dueDay: int.tryParse(_dueDay.text.trim()),
         note: note.isEmpty ? null : note,
         isCollection: _isCollection && !_isSub,
+        tagId: _existing?.tagId, // tags are set on the month's expenses
       ),
       collectionIndex: _isSub ? _collectionIndex : null,
     );

@@ -9,7 +9,9 @@ import '../features/budget/data/budget_repository.dart';
 import '../features/budget/ui/budget_page.dart';
 import '../features/charts/ui/charts_page.dart';
 import '../features/summary/domain/account_summary.dart' show DayRange;
+import '../features/summary/domain/saved_range.dart';
 import '../features/summary/ui/summary_page.dart';
+import '../features/tags/ui/tags_page.dart';
 import '../features/templates/ui/template_editor_page.dart';
 import '../features/templates/ui/templates_page.dart';
 import 'side_nav.dart';
@@ -50,12 +52,17 @@ GoRouter buildRouter({DateTime Function() clock = DateTime.now}) {
             redirect: (_, state) => _parseRange(state) == null
                 ? '/summary/${currentMonth()}'
                 : null,
-            builder: (_, state) =>
-                SummaryPage.range(range: _parseRange(state)!),
+            builder: (_, state) => SummaryPage.range(range: _remember(state)),
           ),
           GoRoute(
             path: '/summary/:month',
-            redirect: (_, state) => validMonth(state, 'summary'),
+            // The last picked date range wins until "Back to month view".
+            redirect: (_, state) {
+              final saved = SavedRange.get();
+              return saved != null
+                  ? SummaryPage.rangeLocation(saved)
+                  : validMonth(state, 'summary');
+            },
             builder: (_, state) =>
                 SummaryPage(yearMonth: state.pathParameters['month']!),
           ),
@@ -64,11 +71,17 @@ GoRouter buildRouter({DateTime Function() clock = DateTime.now}) {
             path: '/charts/range',
             redirect: (_, state) =>
                 _parseRange(state) == null ? '/charts/${currentMonth()}' : null,
-            builder: (_, state) => ChartsPage.range(range: _parseRange(state)!),
+            builder: (_, state) => ChartsPage.range(range: _remember(state)),
           ),
           GoRoute(
             path: '/charts/:month',
-            redirect: (_, state) => validMonth(state, 'charts'),
+            // The last picked date range wins until "Back to month view".
+            redirect: (_, state) {
+              final saved = SavedRange.get();
+              return saved != null
+                  ? ChartsPage.rangeLocation(saved)
+                  : validMonth(state, 'charts');
+            },
             builder: (_, state) =>
                 ChartsPage(yearMonth: state.pathParameters['month']!),
           ),
@@ -93,6 +106,7 @@ GoRouter buildRouter({DateTime Function() clock = DateTime.now}) {
             ],
           ),
           GoRoute(path: '/accounts', builder: (_, _) => const AccountsPage()),
+          GoRoute(path: '/tags', builder: (_, _) => const TagsPage()),
         ],
       ),
       // Hidden admin page: what the bank-text endpoint received.
@@ -109,6 +123,13 @@ GoRouter buildRouter({DateTime Function() clock = DateTime.now}) {
       ),
     ],
   );
+}
+
+/// The route's range, saved as the one Summary and Charts open on.
+DayRange _remember(GoRouterState state) {
+  final range = _parseRange(state)!;
+  SavedRange.set(range);
+  return range;
 }
 
 /// `?from=YYYY-MM-DD&to=YYYY-MM-DD` → an inclusive day range, or null when
@@ -151,12 +172,18 @@ class AppShell extends StatelessWidget {
     (icon: Icons.pie_chart_outline, label: 'Charts', path: 'charts'),
     (icon: Icons.copy_all, label: 'Templates', path: 'templates'),
     (icon: Icons.account_balance_outlined, label: 'Accounts', path: 'accounts'),
+    (icon: Icons.label_outline, label: 'Tags', path: 'tags'),
   ];
 
-  int get _index {
-    final i = _destinations.indexWhere(
-      (d) => location.startsWith('/${d.path}'),
-    );
+  /// The phone's bottom bar has no room for Tags; it opens from Charts and
+  /// the expense form there.
+  static final List<NavDestination> _phoneDestinations = [
+    for (final d in _destinations)
+      if (d.path != 'tags') d,
+  ];
+
+  static int _indexIn(List<NavDestination> list, String location) {
+    final i = list.indexWhere((d) => location.startsWith('/${d.path}'));
     return i < 0 ? 0 : i;
   }
 
@@ -172,10 +199,9 @@ class AppShell extends StatelessWidget {
     return BudgetRepository.yearMonthOf(DateTime.now());
   }
 
-  void _go(BuildContext context, int index) {
-    final d = _destinations[index];
+  void _go(BuildContext context, NavDestination d) {
     context.go(switch (d.path) {
-      'accounts' || 'templates' => '/${d.path}',
+      'accounts' || 'templates' || 'tags' => '/${d.path}',
       _ => '/${d.path}/${_monthFromLocation()}',
     });
   }
@@ -186,10 +212,14 @@ class AppShell extends StatelessWidget {
       return Scaffold(
         body: child,
         bottomNavigationBar: NavigationBar(
-          selectedIndex: _index,
-          onDestinationSelected: (i) => _go(context, i),
+          // Tags opens from Charts on a phone, so Charts stays lit there.
+          selectedIndex: _indexIn(
+            _phoneDestinations,
+            location.startsWith('/tags') ? '/charts' : location,
+          ),
+          onDestinationSelected: (i) => _go(context, _phoneDestinations[i]),
           destinations: [
-            for (final d in _destinations)
+            for (final d in _phoneDestinations)
               NavigationDestination(
                 key: Key('nav-${d.path}'),
                 icon: Icon(d.icon),
@@ -205,8 +235,8 @@ class AppShell extends StatelessWidget {
         children: [
           SideNav(
             destinations: _destinations,
-            selectedIndex: _index,
-            onSelect: (i) => _go(context, i),
+            selectedIndex: _indexIn(_destinations, location),
+            onSelect: (i) => _go(context, _destinations[i]),
             budgetMonth: onBudget ? _monthFromLocation() : null,
             selectedAccount: onBudget ? account : null,
             onAccount: (id) =>

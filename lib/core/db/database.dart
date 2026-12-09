@@ -19,6 +19,7 @@ part 'database.g.dart';
     Templates,
     CardShares,
     SmsLog,
+    Tags,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -28,7 +29,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.open() => AppDatabase(defaultExecutor());
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -57,9 +58,20 @@ class AppDatabase extends _$AppDatabase {
         // Created with it above when coming from before version 7.
         if (from == 7) await m.addColumn(cardShares, cardShares.holder);
       }
+      if (from < 9) {
+        await m.createTable(tags); // IF NOT EXISTS
+        if (!await _hasColumn('items', 'tag_id')) {
+          await m.addColumn(items, items.tagId);
+        }
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
+
+  Future<bool> _hasColumn(String table, String column) async {
+    final rows = await customSelect('PRAGMA table_info($table)').get();
+    return rows.any((r) => r.data['name'] == column);
+  }
 }

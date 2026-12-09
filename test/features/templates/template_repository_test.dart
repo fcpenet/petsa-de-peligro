@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
 import 'package:petsa/features/budget/data/budget_repository.dart';
+import 'package:petsa/features/tags/data/tag_repository.dart';
 import 'package:petsa/features/templates/data/template_repository.dart';
 import 'package:petsa/features/templates/domain/month_template.dart';
 
@@ -208,6 +209,31 @@ void main() {
 
     // November is untouched.
     expect((await budget.item(ids.items['Basic']!)).status, ItemStatus.paid);
+  });
+
+  test('tags carry over through a template', () async {
+    final tagRepo = TagRepository(db);
+    final food = await tagRepo.addTag('Food');
+    final bills = await tagRepo.addTag('Bills');
+    await tagRepo.tagItems([ids.misc], food);
+    await tagRepo.tagItems([ids.items['Rent']!], bills);
+    await tagRepo.tagItems([ids.items['sleeve']!], bills);
+    final id = await templates.saveFromMonth(
+      monthId: ids.monthId,
+      name: 'Monthly',
+      includeSubExpenses: true,
+    );
+    final saved = MonthTemplate.decode(
+      (await templates.templates()).single.payload,
+    );
+    expect(saved.items.singleWhere((i) => i.name == 'Rent').tagId, bills);
+    await templates.applyTemplate(templateId: id, monthId: december);
+    final dec = await budget.itemsFor(december);
+    String? tagOf(String name) => dec.singleWhere((i) => i.name == name).tagId;
+    expect(tagOf('Misc'), food);
+    expect(tagOf('Rent'), bills);
+    expect(tagOf('sleeve'), bills);
+    expect(tagOf('QR'), isNull);
   });
 
   test('applying keeps the original order', () async {
