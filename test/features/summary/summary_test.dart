@@ -186,7 +186,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(onCard(), '₱9,549.00');
       expect(
-        find.text('Charges added from bank texts are left out.'),
+        find.textContaining('Charges added from bank texts are left out'),
         findsOneWidget,
       );
 

@@ -9,6 +9,7 @@ import '../../../core/ui/adaptive.dart';
 import '../../accounts/ui/account_form.dart';
 import '../../budget/data/budget_repository.dart';
 import '../../budget/domain/imported.dart';
+import '../../budget/ui/supplementary_toggle.dart';
 import '../domain/account_summary.dart';
 import '../domain/saved_range.dart';
 
@@ -235,28 +236,6 @@ class _CoverageBar extends StatelessWidget {
   }
 }
 
-class _SupplementaryToggle extends ConsumerWidget {
-  const _SupplementaryToggle();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final include = ref.watch(includeSupplementaryProvider);
-    return CheckboxListTile(
-      key: const Key('summary-supplementary'),
-      value: include,
-      onChanged: (v) =>
-          ref.read(includeSupplementaryProvider.notifier).set(v ?? true),
-      controlAffinity: ListTileControlAffinity.leading,
-      dense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-      title: const Text('Include supplementary card charges'),
-      subtitle: include
-          ? null
-          : const Text('Charges added from bank texts are left out.'),
-    );
-  }
-}
-
 class _SummaryList extends StatelessWidget {
   const _SummaryList({
     required this.summary,
@@ -287,7 +266,7 @@ class _SummaryList extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
           children: [
             header,
-            if (hasSupplementary) const _SupplementaryToggle(),
+            if (hasSupplementary) const SupplementaryToggle(),
             if (note != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),

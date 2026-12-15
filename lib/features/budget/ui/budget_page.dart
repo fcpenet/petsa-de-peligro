@@ -20,6 +20,7 @@ import '../domain/status_planner.dart';
 import 'item_form.dart';
 import 'simple_forms.dart';
 import 'status_button.dart';
+import 'supplementary_toggle.dart';
 
 /// The month as a list: totals, one section per account (collections inside
 /// their account), income. With an account selected, just that account.
@@ -391,12 +392,31 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
     List<Transfer> transfers,
     List<Account> accounts,
   ) {
+    // Supplementary card charges can be left out of the totals (they stay
+    // listed, marked "Not counted").
+    final imported = importedIds(items);
+    final notCounted = ref.watch(includeSupplementaryProvider)
+        ? const <String>{}
+        : imported;
+    final counted = notCounted.isEmpty
+        ? items
+        : [
+            for (final i in items)
+              if (!notCounted.contains(i.id)) i,
+          ];
     final totals = computeMonthTotals(
-      items: items,
+      items: counted,
       incomes: incomes,
       topUps: topUps,
       transfers: transfers,
     );
+    // Each collection's own figures, counted or not.
+    // Everything, counted or not: each collection's own figures, and card
+    // bills (paying one settles every charge on it).
+    final everything = notCounted.isEmpty
+        ? totals
+        : computeMonthTotals(items: items, incomes: const []);
+    final byParent = everything.byParent;
     final moves = totals.suggestedTransfers;
     final movesKey = moves.join();
     final used = {
@@ -413,7 +433,9 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
         if (a.type == AccountType.creditCard) a.id,
     };
     final tree = ItemTree(items);
-    final leaves = tree.leaves();
+    final leaves = notCounted.isEmpty
+        ? tree.leaves()
+        : ItemTree(counted).leaves();
     // Collections without an account get their own card; anything else
     // without one (only old data) is listed until an account is chosen.
     final looseCollections = [
@@ -496,6 +518,9 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
           ],
           childrenOf: visibleChildren,
           totals: totals,
+          byParent: byParent,
+          billCents: everything.byAccount[account?.id]?.chargedCents ?? 0,
+          notCounted: notCounted,
           accountName: accountName,
           onToggle: (i) => _toggle(i, items, cardIds),
           onEdit: (i) => showItemForm(context, monthId: _monthId, existing: i),
@@ -700,6 +725,10 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
           key: const Key('account-view'),
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
           children: [
+            if (imported.any(
+              (i) => id != null && tree.accountOf(tree.byId[i]!) == id,
+            ))
+              const SupplementaryToggle(),
             if (showMain)
               section(
                 focusAccount,
@@ -763,6 +792,7 @@ class _BudgetViewState extends ConsumerState<BudgetView> {
           if (onlyImported(items) && incomes.isEmpty)
             EmptyMonthBanner(month: widget.month, onMessage: _toast),
           _SummaryCard(totals: totals),
+          if (imported.isNotEmpty) const SupplementaryToggle(),
           if (moves.isNotEmpty && movesKey != _dismissedMoves)
             _RebalanceCard(
               moves: moves,
@@ -1547,6 +1577,9 @@ class _AccountSection extends StatelessWidget {
     required this.leaves,
     required this.childrenOf,
     required this.totals,
+    required this.byParent,
+    this.billCents = 0,
+    this.notCounted = const {},
     required this.accountName,
     required this.onToggle,
     required this.onEdit,
@@ -1573,6 +1606,15 @@ class _AccountSection extends StatelessWidget {
   final List<Leaf> leaves;
   final Map<String, List<BudgetItem>> childrenOf;
   final MonthTotals totals;
+
+  /// Each collection's and line's own figures (even when not counted).
+  final Map<String, ParentTotals> byParent;
+
+  /// Ids left out of the totals: supplementary card charges, when off.
+  final Set<String> notCounted;
+
+  /// For a card: everything charged and not paid, counted or not.
+  final int billCents;
   final Map<String, String> accountName;
   final ValueChanged<BudgetItem> onToggle;
   final ValueChanged<BudgetItem> onEdit;
@@ -1669,8 +1711,7 @@ class _AccountSection extends StatelessWidget {
           ],
         ),
       ),
-    if ((totals.byAccount[account?.id]?.chargedCents ?? 0) case final bill
-        when bill > 0 && onSettle != null)
+    if (billCents case final bill when bill > 0 && onSettle != null)
       Padding(
         padding: const EdgeInsets.only(left: 16, right: 8),
         child: Row(
@@ -1697,7 +1738,8 @@ class _AccountSection extends StatelessWidget {
           controls: controls,
           children: children,
           childrenOf: childrenOf,
-          byParent: totals.byParent,
+          byParent: byParent,
+          notCounted: notCounted.contains(item.id),
           accountName: accountName,
           onToggle: onToggle,
           onEdit: onEdit,
@@ -1732,6 +1774,7 @@ class _CollectionBlock extends StatelessWidget {
     required this.children,
     required this.childrenOf,
     required this.byParent,
+    this.notCounted = false,
     required this.accountName,
     required this.onToggle,
     required this.onEdit,
@@ -1739,6 +1782,9 @@ class _CollectionBlock extends StatelessWidget {
   });
 
   final BudgetItem collection;
+
+  /// Left out of the totals (supplementary card charges, switched off).
+  final bool notCounted;
   final _RowControls controls;
   final List<BudgetItem> children;
 
@@ -1762,7 +1808,7 @@ class _CollectionBlock extends StatelessWidget {
     final left = totals?.leftCents ?? budget;
     final paidCount = totals?.paidCount ?? 0;
     final paid = collection.status == ItemStatus.paid;
-    return Padding(
+    final block = Padding(
       key: ValueKey('collection-${collection.id}'),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: Material(
@@ -1801,6 +1847,22 @@ class _CollectionBlock extends StatelessWidget {
                     size: 16,
                     color: theme.colorScheme.outline,
                   ),
+                  if (notCounted) ...[
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message:
+                          'Supplementary card charges are switched off, so '
+                          'these aren’t in the totals.',
+                      child: Text(
+                        'Not counted',
+                        key: ValueKey('not-counted-${collection.id}'),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.outline,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
               subtitle: Text(
@@ -1873,6 +1935,7 @@ class _CollectionBlock extends StatelessWidget {
         ),
       ),
     );
+    return notCounted ? Opacity(opacity: 0.55, child: block) : block;
   }
 }
 

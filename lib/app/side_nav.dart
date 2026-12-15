@@ -5,6 +5,7 @@ import '../core/db/database.dart';
 import '../core/money.dart';
 import '../features/accounts/ui/account_form.dart';
 import '../features/budget/domain/budget_calculator.dart';
+import '../features/budget/domain/imported.dart';
 import '../features/budget/domain/item_tree.dart';
 import 'providers.dart';
 
@@ -175,7 +176,7 @@ AccountLeft accountLeftFor(List<BudgetItem> items) {
         ?key: value.unallottedCents,
     },
     collectionsLeft: loose.isEmpty ? null : unpaid,
-    totalCents: totals.plannedCents + totals.chargedCents,
+    totalCents: totals.plannedCents,
   );
 }
 
@@ -187,6 +188,11 @@ Widget _navAmount(BuildContext context, int? cents) =>
         style: Theme.of(context).textTheme.bodySmall
             ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
       );
+
+/// [items] as the totals count them: without supplementary card charges
+/// when those are switched off.
+List<BudgetItem> _counted(WidgetRef ref, List<BudgetItem> items) =>
+    ref.watch(includeSupplementaryProvider) ? items : withoutImported(items);
 
 /// The month's Remaining, beside Budget in the side nav.
 class _BudgetRemaining extends ConsumerWidget {
@@ -203,7 +209,10 @@ class _BudgetRemaining extends ConsumerWidget {
     if (items == null) return const SizedBox.shrink();
     return KeyedSubtree(
       key: const Key('nav-budget-remaining'),
-      child: _navAmount(context, accountLeftFor(items).totalCents),
+      child: _navAmount(
+        context,
+        accountLeftFor(_counted(ref, items)).totalCents,
+      ),
     );
   }
 }
@@ -237,7 +246,7 @@ class BudgetAccountsNav extends ConsumerWidget {
       for (final a in accounts)
         if (!a.archived || used.contains(a.id)) a,
     ];
-    final left = accountLeftFor(items);
+    final left = accountLeftFor(_counted(ref, items));
     Widget amount(int? cents) => _navAmount(context, cents);
 
     return Column(
