@@ -194,7 +194,6 @@ void main() {
         location: '/budget/2026-11?account=${ids.accounts['UB']}',
       );
       expect(find.text('Remaining 2'), findsOneWidget);
-      expect(find.text('Planned 2'), findsOneWidget);
       await closeApp(tester, db);
     });
 

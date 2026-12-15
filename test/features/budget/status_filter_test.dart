@@ -112,16 +112,17 @@ void main() {
     ) async {
       await pumpApp(tester, db);
       // Electric, QR, sleeve, and Misc's unused budget.
-      expect(find.text('Planned 4'), findsOneWidget);
+      // Remaining is what's still planned, so there's no separate Planned.
+      expect(find.text('Remaining 4'), findsOneWidget);
+      expect(find.byKey(const Key('filter-planned')), findsNothing);
       expect(find.text('Allotted 2'), findsOneWidget);
       expect(find.text('Paid 4'), findsOneWidget);
-      expect(find.text('Remaining 4'), findsOneWidget); // allotted left out
       expect(find.byKey(const Key('filter-summary')), findsNothing);
       final left = tester
           .widget<Text>(find.byKey(const Key('stat-Remaining')))
           .data;
 
-      // Unpaid: planned and charged, not allotted or paid.
+      // Remaining: still planned, not allotted, charged or paid.
       await tester.tap(find.byKey(const Key('filter-unpaid')));
       await tester.pumpAndSettle();
       expect(row('Basic'), findsNothing);

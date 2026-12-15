@@ -9,6 +9,7 @@ import '../../../core/ui/adaptive.dart';
 import '../../budget/data/budget_repository.dart';
 import '../../budget/domain/imported.dart';
 import '../data/account_repository.dart';
+import '../domain/statement.dart';
 
 const accountTypeLabels = {
   AccountType.bank: 'Bank account',
@@ -232,6 +233,8 @@ class _CardShareSectionState extends ConsumerState<CardShareSection> {
           'mistake.',
           style: theme.textTheme.bodySmall,
         ),
+        const SizedBox(height: 12),
+        _statementDay(context),
         for (final holder in [null, ...holders])
           _shareRow(
             context,
@@ -246,6 +249,54 @@ class _CardShareSectionState extends ConsumerState<CardShareSection> {
           label: const Text('Add supplementary cardholder'),
         ),
       ],
+    );
+  }
+
+  /// When the card's statement closes, so its card pages show a statement
+  /// period instead of a calendar month.
+  Widget _statementDay(BuildContext context) {
+    final account = (ref.watch(accountsProvider).value ?? const <Account>[])
+        .where((a) => a.id == widget.accountId)
+        .firstOrNull;
+    final day = account?.statementDay;
+    final now = DateTime.now();
+    String example(int d) {
+      final p = currentStatementPeriod(now, d);
+      return '${formatShortDate(p.from)} – ${formatShortDate(p.to)}';
+    }
+
+    return DropdownButtonFormField<int?>(
+      key: ValueKey('statement-day-$day'),
+      initialValue: day,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: 'Statement period',
+        helperText: day == null
+            ? 'Card pages go by calendar month'
+            : 'Card pages open on the current period: ${example(day)}',
+        helperMaxLines: 2,
+      ),
+      items: [
+        const DropdownMenuItem<int?>(
+          key: Key('statement-day-none'),
+          value: null,
+          child: Text('Calendar month'),
+        ),
+        for (var d = 1; d <= 31; d++)
+          DropdownMenuItem<int?>(
+            key: ValueKey('statement-day-option-$d'),
+            value: d,
+            child: Text('Closes on the ${ordinalDay(d)}'),
+          ),
+      ],
+      onChanged: _busy
+          ? null
+          : (d) => _run(
+              () => _repo.setStatementDay(widget.accountId, d),
+              d == null
+                  ? 'Card pages go by calendar month'
+                  : 'Statement closes on the ${ordinalDay(d)}',
+            ),
     );
   }
 

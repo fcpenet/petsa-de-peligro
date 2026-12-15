@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:petsa/app/app.dart';
 import 'package:petsa/app/providers.dart';
 import 'package:petsa/core/db/database.dart';
+import 'package:petsa/core/prefs/local_store.dart';
 import 'package:petsa/features/summary/domain/saved_range.dart';
 
 /// Desktop: wide enough for the side rail, tall enough that every section of
@@ -25,7 +26,9 @@ Future<GoRouter> pumpApp(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  SavedRange.set(null); // Each test starts with no remembered range.
+  // Each test starts with nothing remembered in the browser.
+  SavedRange.set(null);
+  writeLocal('petsa.includeSupplementary', null);
   final router = buildRouter(clock: () => DateTime(2026, 11, 15));
   await tester.pumpWidget(
     ProviderScope(

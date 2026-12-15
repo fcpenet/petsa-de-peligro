@@ -1,4 +1,8 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:petsa/app/app.dart';
+import 'package:petsa/app/providers.dart';
+import 'package:petsa/core/prefs/local_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
@@ -193,9 +197,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(onCard(), '₱9,549.00');
 
+      // And after a refresh: a new app, the choice still saved.
+      expect(readLocal('petsa.includeSupplementary'), 'false');
+      await tester.pumpWidget(const SizedBox());
+      final router = buildRouter(clock: () => DateTime(2026, 11, 15));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [databaseProvider.overrideWithValue(db)],
+          child: PetsaApp(router: router),
+        ),
+      );
+      router.go('/summary/2026-11');
+      await tester.pumpAndSettle();
+      expect(onCard(), '₱9,549.00');
+
       await tester.tap(find.byKey(const Key('summary-supplementary')));
       await tester.pumpAndSettle();
       expect(onCard(), '₱18,908.00');
+      expect(readLocal('petsa.includeSupplementary'), isNull);
       await closeApp(tester, db);
     });
 

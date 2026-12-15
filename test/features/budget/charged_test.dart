@@ -42,10 +42,10 @@ void main() {
       '₱6,000.00',
     );
     expect(find.text('₱6,000.00 charged, bill not paid yet'), findsOneWidget);
-    // Still left to pay.
+    // No longer in Remaining: charged comes after allotted.
     expect(
       tester.widget<Text>(find.byKey(const Key('stat-Remaining'))).data,
-      '₱16,931.00',
+      '₱10,931.00',
     );
 
     await tester.tap(find.byKey(ValueKey('paid-$electric')));

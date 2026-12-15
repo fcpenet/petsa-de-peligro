@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
 import 'package:petsa/features/budget/data/budget_repository.dart';
+import 'package:petsa/features/accounts/domain/statement.dart';
 import 'package:petsa/features/budget/domain/imported.dart';
+import 'package:petsa/features/summary/domain/account_summary.dart';
 
 import '../../helpers/test_db.dart';
 
@@ -126,5 +128,58 @@ void main() {
         reason: bad,
       );
     }
+  });
+
+  test('a card’s statement day, and only a card’s', () async {
+    await repo.setStatementDay(jcb, 15);
+    Future<int?> dayOf(String id) async =>
+        (await repo.watchAccounts(includeArchived: true).first)
+            .singleWhere((a) => a.id == id)
+            .statementDay;
+    expect(await dayOf(jcb), 15);
+    await repo.setStatementDay(jcb, null);
+    expect(await dayOf(jcb), isNull);
+    for (final bad in [0, 32]) {
+      expect(
+        () => repo.setStatementDay(jcb, bad),
+        throwsA(isA<BudgetException>()),
+      );
+    }
+    final cash = await repo.createAccount(name: 'Cash', type: AccountType.cash);
+    expect(
+      () => repo.setStatementDay(cash, 15),
+      throwsA(isA<BudgetException>()),
+    );
+  });
+
+  test('statement periods', () {
+    DayRange r(int y1, int m1, int d1, int y2, int m2, int d2) =>
+        (from: DateTime(y1, m1, d1), to: DateTime(y2, m2, d2));
+    expect(statementPeriod(2026, 12, 15), r(2026, 11, 16, 2026, 12, 15));
+    expect(statementPeriod(2027, 1, 15), r(2026, 12, 16, 2027, 1, 15));
+    // Past a short month's end: its last day.
+    expect(statementPeriod(2026, 2, 30), r(2026, 1, 31, 2026, 2, 28));
+    expect(statementPeriod(2026, 3, 30), r(2026, 3, 1, 2026, 3, 30));
+    expect(statementPeriod(2026, 12, 31), r(2026, 12, 1, 2026, 12, 31));
+    expect(
+      currentStatementPeriod(DateTime(2026, 12, 15, 23), 15),
+      r(2026, 11, 16, 2026, 12, 15),
+    );
+    expect(
+      currentStatementPeriod(DateTime(2026, 12, 16), 15),
+      r(2026, 12, 16, 2027, 1, 15),
+    );
+    expect([1, 2, 3, 11, 12, 13, 21, 22, 23, 31].map(ordinalDay), [
+      '1st',
+      '2nd',
+      '3rd',
+      '11th',
+      '12th',
+      '13th',
+      '21st',
+      '22nd',
+      '23rd',
+      '31st',
+    ]);
   });
 }

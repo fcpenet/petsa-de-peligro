@@ -76,6 +76,27 @@ class AccountRepository {
     );
   }
 
+  /// Sets the day a credit card's statement closes (1–31), or clears it
+  /// (null: the card page goes by calendar month).
+  Future<void> setStatementDay(String accountId, int? day) async {
+    if (day != null && (day < 1 || day > 31)) {
+      throw BudgetException('Pick a day from 1 to 31');
+    }
+    final n =
+        await (_db.update(_db.accounts)..where(
+              (a) =>
+                  a.id.equals(accountId) &
+                  a.type.equalsValue(AccountType.creditCard),
+            ))
+            .write(
+              AccountsCompanion(
+                statementDay: Value(day),
+                updatedAt: Value(DateTime.now()),
+              ),
+            );
+    if (n == 0) throw BudgetException('Only credit cards have statements');
+  }
+
   /// Archived accounts stay attached to past items but are hidden from pickers.
   Future<void> setArchived(String accountId, {required bool archived}) {
     return (_db.update(

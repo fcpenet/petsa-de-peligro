@@ -29,7 +29,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.open() => AppDatabase(defaultExecutor());
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -71,14 +71,24 @@ class AppDatabase extends _$AppDatabase {
           );
         }
       }
+      if (from < 11) {
+        final columns = await _columns('accounts');
+        // (A table that isn't there yet is created whole.)
+        if (columns.isNotEmpty && !columns.contains('statement_day')) {
+          await m.addColumn(accounts, accounts.statementDay);
+        }
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
 
-  Future<bool> _hasColumn(String table, String column) async {
-    final rows = await customSelect('PRAGMA table_info($table)').get();
-    return rows.any((r) => r.data['name'] == column);
-  }
+  Future<bool> _hasColumn(String table, String column) async =>
+      (await _columns(table)).contains(column);
+
+  Future<Set<String>> _columns(String table) async => {
+    for (final r in await customSelect('PRAGMA table_info($table)').get())
+      r.data['name'] as String,
+  };
 }

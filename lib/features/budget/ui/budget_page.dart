@@ -1131,6 +1131,46 @@ class _Headline extends StatelessWidget {
   }
 }
 
+/// '₱1,000.00 − ₱200.00 …' lines for the tooltips: each figure and how
+/// it's worked out, with this month's numbers.
+String _terms(List<(String, int)> parts) => [
+  for (final (i, (label, cents)) in parts.indexed)
+    '${i == 0 ? '' : '− '}$label ${formatPeso(cents)}',
+].join(' ');
+
+/// Remaining, worked out: budget less what has money set aside or is spent.
+String remainingFormula(Breakdown b) => [
+  'Remaining ${formatPeso(b.remainingCents)}',
+  '= ${_terms([('Budget', b.budgetCents), ('Allotted', b.allottedCents), if (b.chargedCents > 0) ('Charged', b.chargedCents), ('Paid', b.paidCents)])}',
+  'Expenses still planned: no money set aside for them yet.',
+].join('\n');
+
+/// Unallotted (and what's spare after Remaining), worked out.
+String unallottedFormula(Breakdown b) => [
+  'Unallotted ${formatPeso(b.unallottedCents!)}',
+  '= ${_terms([('Received', b.receivedCents!), ('Allotted', b.allottedCents), if (b.chargedCents > 0) ('Charged', b.chargedCents), ('Paid', b.paidCents)])}',
+  'Money that came in and isn’t set aside or spent.',
+  '',
+  if (b.spareCents! < 0) ...[
+    'Short ${formatPeso(-b.spareCents!)} for Remaining',
+    '= ${_terms([('Remaining', b.remainingCents), ('Unallotted', b.unallottedCents!)])}',
+  ] else ...[
+    'Spare ${formatPeso(b.spareCents!)} after Remaining',
+    '= ${_terms([('Unallotted', b.unallottedCents!), ('Remaining', b.remainingCents)])}',
+  ],
+].join('\n');
+
+/// The budget split by status, worked out.
+String budgetFormula(Breakdown b) => [
+  'Budget ${formatPeso(b.budgetCents)}',
+  '= Paid ${formatPeso(b.paidCents)}'
+      '${b.chargedCents > 0 ? ' + Charged ${formatPeso(b.chargedCents)}' : ''}'
+      ' + Allotted ${formatPeso(b.allottedCents)}'
+      ' + Remaining ${formatPeso(b.remainingCents)}',
+  'Allotted: money set aside, not paid yet. Charged: bought on a card, bill '
+      'not paid yet. Remaining: still planned.',
+].join('\n');
+
 /// Budget, allotted and paid under "Remaining", over a thin bar that
 /// splits the budget by status.
 class _BreakdownRow extends StatelessWidget {
@@ -1198,11 +1238,7 @@ class _BreakdownRow extends StatelessWidget {
       key: const Key('breakdown'),
       padding: const EdgeInsets.only(top: 6),
       child: Tooltip(
-        message:
-            'Remaining = budget − allotted − paid: expenses with no money '
-            'set aside yet (${formatPeso(b.plannedCents)} planned'
-            '${b.chargedCents > 0 ? ', ${formatPeso(b.chargedCents)} charged to cards' : ''}). '
-            'Charged is bought on a card with the bill not paid yet.',
+        message: budgetFormula(b),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1273,25 +1309,36 @@ class _SummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    Widget stat(String label, int cents, {Color? color, bool big = false}) =>
-        SizedBox(
-          width: 150,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: Theme.of(context).textTheme.labelMedium),
-              Text(
-                formatPeso(cents),
-                key: Key('stat-$label'),
-                style:
-                    (big
-                            ? Theme.of(context).textTheme.titleLarge
-                            : Theme.of(context).textTheme.titleMedium)
-                        ?.copyWith(color: color, fontWeight: FontWeight.w600),
-              ),
-            ],
-          ),
-        );
+    Widget stat(
+      String label,
+      int cents, {
+      required String tooltip,
+      Color? color,
+      bool big = false,
+    }) => Tooltip(
+      message: tooltip,
+      child: SizedBox(
+        width: 150,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: Theme.of(context).textTheme.labelMedium),
+            Text(
+              formatPeso(cents),
+              key: Key('stat-$label'),
+              style:
+                  (big
+                          ? Theme.of(context).textTheme.titleLarge
+                          : Theme.of(context).textTheme.titleMedium)
+                      ?.copyWith(color: color, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+    final t = totals;
+    // Unpaid with money set aside (not charged to a card).
+    final setAside = t.remainingCents - t.plannedCents - t.chargedCents;
 
     return Card(
       child: Padding(
@@ -1302,17 +1349,57 @@ class _SummaryCard extends StatelessWidget {
           children: [
             stat(
               'Unbudgeted',
-              totals.unbudgetedCents,
+              t.unbudgetedCents,
               big: true,
-              color: totals.unbudgetedCents < 0 ? scheme.error : null,
+              color: t.unbudgetedCents < 0 ? scheme.error : null,
+              tooltip: [
+                'Unbudgeted ${formatPeso(t.unbudgetedCents)}',
+                '= ${_terms([('Expected income', t.incomeCents), ('Expenses', t.allottedCents)])}',
+                'Expected income not budgeted for anything yet.',
+              ].join('\n'),
             ),
-            stat('Expected income', totals.incomeCents),
-            stat('Received', totals.receivedCents),
-            stat('Expenses', totals.allottedCents),
-            stat('To allot', totals.plannedCents),
-            if (totals.chargedCents > 0)
-              stat('Card bills', totals.chargedCents),
-            stat('Paid', totals.paidCents),
+            stat(
+              'Expected income',
+              t.incomeCents,
+              tooltip: 'What this month’s incomes should bring in.',
+            ),
+            stat(
+              'Received',
+              t.receivedCents,
+              tooltip: [
+                'What has come in so far.',
+                if (t.toReceiveCents > 0)
+                  '${formatPeso(t.toReceiveCents)} still to come.',
+              ].join(' '),
+            ),
+            stat(
+              'Expenses',
+              t.allottedCents,
+              tooltip: [
+                'Expenses ${formatPeso(t.allottedCents)}',
+                '= Paid ${formatPeso(t.paidCents)}'
+                    '${t.chargedCents > 0 ? ' + Charged ${formatPeso(t.chargedCents)}' : ''}'
+                    ' + Allotted ${formatPeso(setAside)}'
+                    ' + To allot ${formatPeso(t.plannedCents)}'
+                    '${t.slackCents > 0 ? ' + Unspent collection budgets ${formatPeso(t.slackCents)}' : ''}',
+                'Everything budgeted this month (a collection counts its '
+                    'budget or what’s in it, whichever is more).',
+              ].join('\n'),
+            ),
+            stat(
+              'To allot',
+              t.plannedCents,
+              tooltip:
+                  'Still planned: money not moved into its account yet. '
+                  'This is what Remaining counts.',
+            ),
+            if (t.chargedCents > 0)
+              stat(
+                'Card bills',
+                t.chargedCents,
+                tooltip: 'Charged to cards, the bills not paid yet.',
+              ),
+            stat('Paid', t.paidCents, tooltip: 'Paid so far.'),
           ],
         ),
       ),
@@ -1847,10 +1934,8 @@ class _LeftToPayBar extends StatelessWidget {
 
   static final options = <(String, String, Set<ItemStatus>)>[
     ('all', 'All', ItemStatus.values.toSet()),
-    // Not paid and no money set aside: allotted expenses are covered, so
-    // they're left out.
-    ('unpaid', 'Remaining', {ItemStatus.planned, ItemStatus.charged}),
-    ('planned', 'Planned', {ItemStatus.planned}),
+    // No money set aside yet: still planned.
+    ('unpaid', 'Remaining', {ItemStatus.planned}),
     ('allotted', 'Allotted', {ItemStatus.allotted}),
     ('charged', 'Charged', {ItemStatus.charged}),
     ('paid', 'Paid', {ItemStatus.paid}),
@@ -1905,9 +1990,7 @@ class _LeftToPayBar extends StatelessWidget {
                             : 'Remaining · $scope',
                         cents: leftCents,
                         valueKey: const Key('stat-Remaining'),
-                        tooltip:
-                            'Budget − allotted − paid: expenses with no money '
-                            'set aside yet',
+                        tooltip: remainingFormula(breakdown),
                       ),
                     ),
                     if (breakdown.unallottedCents case final free?)
@@ -1916,10 +1999,7 @@ class _LeftToPayBar extends StatelessWidget {
                           label: 'Unallotted',
                           cents: free,
                           valueKey: const Key('stat-Unallotted'),
-                          tooltip:
-                              'Received ${formatPeso(breakdown.receivedCents!)} '
-                              '− allotted − paid: money that came in and isn’t '
-                              'set aside or spent',
+                          tooltip: unallottedFormula(breakdown),
                           note: switch (breakdown.spareCents!) {
                             0 => 'Covers what remains',
                             > 0 && final spare =>

@@ -3,9 +3,9 @@ import 'budget_calculator.dart';
 import 'item_tree.dart';
 
 /// Where the money of a month, an account or the collections stands:
-/// [budgetCents] = [paidCents] + [allottedCents] (set aside, not paid yet)
-/// + [remainingCents] (no money set aside yet: planned, or charged to a
-/// card).
+/// [budgetCents] = [paidCents] + [chargedCents] (on a card, bill not paid)
+/// + [allottedCents] (set aside, not paid yet) + [remainingCents] (no money
+/// set aside yet: still planned).
 class Breakdown {
   const Breakdown({
     required this.paidCents,
@@ -57,19 +57,21 @@ class Breakdown {
   /// Everything budgeted (collection budgets not yet spent aren't counted).
   int get budgetCents => paidCents + unpaidCents;
 
-  /// Unpaid, with the money already set aside.
-  int get allottedCents => unpaidCents - remainingCents;
+  /// Unpaid, with the money already set aside (not charged to a card).
+  int get allottedCents => unpaidCents - plannedCents - chargedCents;
 
-  /// No money set aside yet: budget less allotted and paid.
-  int get remainingCents => plannedCents + chargedCents;
+  /// No money set aside yet (still planned): budget less allotted, charged
+  /// and paid.
+  int get remainingCents => plannedCents;
 
   /// Income that arrived; only known for the whole month.
   final int? receivedCents;
 
-  /// Received money not set aside or spent: received less allotted and
-  /// paid. Null when [receivedCents] isn't known.
-  int? get unallottedCents =>
-      receivedCents == null ? null : receivedCents! - allottedCents - paidCents;
+  /// Received money not set aside or spent: received less allotted,
+  /// charged and paid. Null when [receivedCents] isn't known.
+  int? get unallottedCents => receivedCents == null
+      ? null
+      : receivedCents! - allottedCents - chargedCents - paidCents;
 
   /// What's left of [unallottedCents] once [remainingCents] gets its money;
   /// negative when the money received so far falls short.

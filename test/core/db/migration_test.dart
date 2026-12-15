@@ -262,4 +262,28 @@ void main() {
     expect((await budget.item(ids.items['Rent']!)).tagIds, isEmpty);
     expect(await TagRepository(upgraded).watchUsage().first, {food: 1});
   });
+
+  test('version 10 cards gain a statement day', () async {
+    final dir = Directory.systemTemp.createTempSync('petsa-v10');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/petsa.db');
+
+    final seed = AppDatabase(NativeDatabase(file));
+    final ids = await seedNovember(seed);
+    await seed.close();
+    final raw = sqlite.sqlite3.open(file.path);
+    dropColumns(raw, 'accounts', ['statement_day']);
+    raw
+      ..execute('PRAGMA user_version = 10')
+      ..close();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    addTearDown(upgraded.close);
+    final repo = AccountRepository(upgraded);
+    final card = ids.accounts['RCBC Card']!;
+    await repo.setStatementDay(card, 15);
+    final accounts = await repo.watchAccounts(includeArchived: true).first;
+    expect(accounts.singleWhere((a) => a.id == card).statementDay, 15);
+    expect(accounts.singleWhere((a) => a.name == 'Cash').statementDay, isNull);
+  });
 }

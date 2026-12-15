@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/db/database.dart';
+import '../core/prefs/local_store.dart';
 import '../features/accounts/data/account_repository.dart';
 import '../features/budget/data/budget_repository.dart';
 import '../features/summary/domain/account_summary.dart' show DayRange;
@@ -96,11 +97,18 @@ final shownStatusesProvider = NotifierProvider<ShownStatuses, Set<ItemStatus>>(
 
 /// Whether the Summary counts supplementary card charges (the collections
 /// bank texts fill). On until turned off; not kept across app restarts.
+/// Whether Summary counts supplementary card charges (added from bank
+/// texts). Remembered in this browser.
 class IncludeSupplementary extends Notifier<bool> {
-  @override
-  bool build() => true;
+  static const _key = 'petsa.includeSupplementary';
 
-  void set(bool include) => state = include;
+  @override
+  bool build() => readLocal(_key) != 'false';
+
+  void set(bool include) {
+    writeLocal(_key, include ? null : 'false');
+    state = include;
+  }
 }
 
 final includeSupplementaryProvider =

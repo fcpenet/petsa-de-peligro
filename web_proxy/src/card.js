@@ -123,6 +123,32 @@ export function newestFirst(charges, yearMonthOf) {
     .map((x) => x.c);
 }
 
+/**
+ * The statement period that closes in [ym] for a card whose statement
+ * closes on [day] (1–31; past a short month's end, its last day): from
+ * the day after the previous closing day.
+ */
+export function statementPeriod(ym, day) {
+  const close = (m) => {
+    const last = Number(lastDay(m).slice(8));
+    return `${m}-${String(Math.min(day, last)).padStart(2, '0')}`;
+  };
+  const before = Date.parse(`${close(addMonths(ym, -1))}T00:00:00Z`);
+  return { from: new Date(before + 86400000).toISOString().slice(0, 10), to: close(ym) };
+}
+
+/** The 'YYYY-MM' whose statement period [today] ('YYYY-MM-DD') falls in. */
+export function currentPeriodEnd(today, day) {
+  const ym = today.slice(0, 7);
+  return today <= statementPeriod(ym, day).to ? ym : addMonths(ym, 1);
+}
+
+/** A card's statement day from the database, or null. */
+const statementDayOf = (card) => {
+  const day = Number(card.statement_day);
+  return Number.isInteger(day) && day >= 1 && day <= 31 ? day : null;
+};
+
 /** A valid ?from=&to= range (swapped if backwards), or null. */
 export function parseRange(from, to) {
   if (!DAY_RE.test(from || '') || !DAY_RE.test(to || '')) return null;
@@ -270,7 +296,10 @@ const notFound = () =>
 for a new one.</p>`));
 
 /** Renders the card page. */
-export function renderCard({ cardName, holder = null, month, months, charges, range = null }) {
+export function renderCard({
+  cardName, holder = null, month, months, charges, range = null, period = null,
+  statementDay = null,
+}) {
   const t = cardTotals(charges);
   const i = months.indexOf(month);
   const prev = i > 0 ? months[i - 1] : null;
@@ -294,13 +323,22 @@ export function renderCard({ cardName, holder = null, month, months, charges, ra
     `<option value="${ym}"${ym === month ? ' selected' : ''}>${monthLabel(ym)}</option>`,
   ).join('');
   const heading = holder ? `${holderShortName(holder)} · ${cardName}` : cardName;
-  const period = range
+  const shown = range
     ? `${dayLabel(range.from)} – ${dayLabel(range.to)}`
     : monthLabel(month);
-  const nav = range
-    ? `<nav><a class="prev" href="?m=${month}" rel="nofollow">‹ Month view</a><span class="now">${period}</span><a class="next off" aria-hidden="true">Later ›</a></nav>`
-    : `<nav>${link(prev, '‹ Earlier', 'prev')}<span class="now">${period}</span>${link(next, 'Later ›', 'next')}</nav>
-${months.length > 2 ? `<form method="get"><select name="m" aria-label="Month">${options}</select><button>Show</button></form>` : ''}`;
+  const periodLink = (ym, label, cls) => ym
+    ? `<a class="${cls}" href="?p=${ym}" rel="nofollow">${label}</a>`
+    : `<a class="${cls} off" aria-hidden="true">${label}</a>`;
+  // Statement periods, calendar months, or a picked range (back to the
+  // card's usual view).
+  const nav = period
+    ? `<nav>${periodLink(addMonths(period.end, -1), '‹ Earlier', 'prev')}<span class="now">${shown}</span>${periodLink(period.end < period.latest ? addMonths(period.end, 1) : null, 'Later ›', 'next')}</nav>
+<p class="note">Statement period: closes on the ${statementDay}${ordinal(statementDay)} · <a href="?m=${month}" rel="nofollow">Calendar month</a></p>`
+    : range
+      ? `<nav><a class="prev" href="${statementDay ? '?' : `?m=${month}`}" rel="nofollow">‹ ${statementDay ? 'Statement view' : 'Month view'}</a><span class="now">${shown}</span><a class="next off" aria-hidden="true">Later ›</a></nav>`
+      : `<nav>${link(prev, '‹ Earlier', 'prev')}<span class="now">${shown}</span>${link(next, 'Later ›', 'next')}</nav>
+${months.length > 2 ? `<form method="get"><select name="m" aria-label="Month">${options}</select><button>Show</button></form>` : ''}
+${statementDay ? '<p class="note"><a href="?" rel="nofollow">‹ Statement view</a></p>' : ''}`;
   const from = range?.from ?? `${month}-01`;
   const to = range?.to ?? lastDay(month);
   const dates = `<form method="get" class="range" aria-label="Dates">
@@ -308,7 +346,7 @@ ${months.length > 2 ? `<form method="get"><select name="m" aria-label="Month">${
 <label>To <input type="date" name="to" value="${to}" required></label>
 <button>Show dates</button></form>
 ${range ? '<p class="note">Charges count on the day they were charged, so a statement period matches the bill.</p>' : ''}`;
-  return page(`${heading} · ${period}`, `
+  return page(`${heading} · ${shown}`, `
 <header><h1>${escapeHtml(heading)}</h1></header>
 <p class="sub">${holder ? 'Supplementary card charges' : 'Charges on this card'} · read-only</p>
 ${nav}
@@ -320,7 +358,7 @@ ${dates}
 </section>
 ${charges.length
     ? `<ul>${rows}</ul>`
-    : `<ul><li class="empty">Nothing on this card ${range ? 'in these dates' : 'this month'}.</li></ul>`}
+    : `<ul><li class="empty">Nothing on this card ${period ? 'this statement period' : range ? 'in these dates' : 'this month'}.</li></ul>`}
 <footer>${charges.length} item${charges.length === 1 ? '' : 's'} · ${formatPeso(t.total)} in all</footer>`);
 }
 
@@ -340,7 +378,9 @@ export async function handleCard(request, env, token, fetchImpl = fetch, now = n
   try {
     const [cards, monthRows] = await query(env, fetchImpl, [
       [
-        `SELECT a.id, a.name, s.holder FROM card_shares s
+        // a.* rather than naming statement_day: the column only exists once
+        // the app has upgraded the database (version 11).
+        `SELECT a.*, s.holder FROM card_shares s
          JOIN accounts a ON a.id = s.account_id
          WHERE s.token = ? AND s.deleted_at IS NULL
            AND a.deleted_at IS NULL AND a.type = 'creditCard'`,
@@ -353,7 +393,21 @@ export async function handleCard(request, env, token, fetchImpl = fetch, now = n
 
     const months = monthRows.map((m) => m.year_month);
     const params = new URL(request.url).searchParams;
-    const range = parseRange(params.get('from'), params.get('to'));
+    const statementDay = statementDayOf(card);
+    let range = parseRange(params.get('from'), params.get('to'));
+    let period = null;
+    // With a statement day, the page goes by statement period (?p=YYYY-MM,
+    // the month it closes in), unless a month or dates were asked for.
+    if (!range && statementDay && !params.has('m')) {
+      const today = manilaDay(now.getTime() / 1000);
+      const latest = currentPeriodEnd(today, statementDay);
+      const wantedPeriod = params.get('p');
+      const end = MONTH_RE.test(wantedPeriod || '') && wantedPeriod <= latest
+        ? wantedPeriod
+        : latest;
+      range = statementPeriod(end, statementDay);
+      period = { end, latest };
+    }
     if (range) {
       // A month's items can be charged a little before or after it.
       const first = addMonths(range.from.slice(0, 7), -1);
@@ -386,6 +440,8 @@ export async function handleCard(request, env, token, fetchImpl = fetch, now = n
         months: months.length ? months : [month],
         charges,
         range,
+        period,
+        statementDay,
       }));
     }
     const wanted = params.get('m');
@@ -416,6 +472,7 @@ export async function handleCard(request, env, token, fetchImpl = fetch, now = n
       month,
       months: months.length ? months : [month],
       charges: newestFirst(cardCharges(items, card.id, card.holder ?? null), () => month),
+      statementDay,
     }));
   } catch {
     return html(502, page('Try again', `

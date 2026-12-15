@@ -30,12 +30,12 @@ void main() {
     expect(b.paidCents, 800);
     expect(b.unpaidCents, 700);
     expect(b.allottedCents, 200);
-    expect(b.remainingCents, 500); // planned + charged
+    expect(b.remainingCents, 100, reason: 'only what is still planned');
     expect(b.plannedCents, 100);
     expect(b.chargedCents, 400);
   });
 
-  test('unallotted is received less allotted and paid', () {
+  test('unallotted is received less allotted, charged and paid', () {
     const b = Breakdown(
       paidCents: 800,
       unpaidCents: 700,
@@ -43,8 +43,9 @@ void main() {
       chargedCents: 400,
       receivedCents: 1200,
     );
-    expect(b.unallottedCents, 200); // 1200 − 200 allotted − 800 paid
-    expect(b.spareCents, -300); // 500 still needs money
+    // 1200 − 200 allotted − 400 charged − 800 paid
+    expect(b.unallottedCents, -200);
+    expect(b.spareCents, -300); // and 100 is still planned
     expect(Breakdown.ofAccount(null).unallottedCents, isNull);
   });
 
@@ -66,6 +67,6 @@ void main() {
     expect(b.budgetCents, 1000);
     expect(b.unpaidCents, 700);
     expect(b.allottedCents, 400);
-    expect(b.remainingCents, 300);
+    expect(b.remainingCents, 200);
   });
 }

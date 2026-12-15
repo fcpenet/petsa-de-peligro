@@ -53,6 +53,12 @@ class Accounts extends Table with SyncColumns {
   TextColumn get type => textEnum<AccountType>()();
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
+
+  /// For a credit card: the day of the month its statement closes (1–31;
+  /// past a short month's end, its last day). The card page then goes by
+  /// statement period, e.g. Nov 16 – Dec 15 for the 15th. Null: calendar
+  /// months.
+  IntColumn get statementDay => integer().nullable()();
 }
 
 /// A budgeting period, keyed by 'YYYY-MM'.

@@ -98,7 +98,8 @@ void main() {
         .setStatus(ids.items['Electric']!, ItemStatus.charged);
     await tester.pumpAndSettle();
     expect(text(tester, 'breakdown-charged'), '₱6,000.00');
-    expect(text(tester, 'stat-Remaining'), '₱6,000.00'); // the bill to pay
+    // Remaining is only what's still planned; the bill shows as Charged.
+    expect(text(tester, 'stat-Remaining'), '₱0.00');
 
     // And the month view shows it once something is charged.
     await tester.tap(find.byKey(const Key('nav-budget')));

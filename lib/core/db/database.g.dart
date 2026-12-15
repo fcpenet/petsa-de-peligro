@@ -463,6 +463,17 @@ class $AccountsTable extends Accounts with TableInfo<$AccountsTable, Account> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _statementDayMeta = const VerificationMeta(
+    'statementDay',
+  );
+  @override
+  late final GeneratedColumn<int> statementDay = GeneratedColumn<int>(
+    'statement_day',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -473,6 +484,7 @@ class $AccountsTable extends Accounts with TableInfo<$AccountsTable, Account> {
     type,
     sortOrder,
     archived,
+    statementDay,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -530,6 +542,15 @@ class $AccountsTable extends Accounts with TableInfo<$AccountsTable, Account> {
         archived.isAcceptableOrUnknown(data['archived']!, _archivedMeta),
       );
     }
+    if (data.containsKey('statement_day')) {
+      context.handle(
+        _statementDayMeta,
+        statementDay.isAcceptableOrUnknown(
+          data['statement_day']!,
+          _statementDayMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -573,6 +594,10 @@ class $AccountsTable extends Accounts with TableInfo<$AccountsTable, Account> {
         DriftSqlType.bool,
         data['${effectivePrefix}archived'],
       )!,
+      statementDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}statement_day'],
+      ),
     );
   }
 
@@ -594,6 +619,12 @@ class Account extends DataClass implements Insertable<Account> {
   final AccountType type;
   final int sortOrder;
   final bool archived;
+
+  /// For a credit card: the day of the month its statement closes (1–31;
+  /// past a short month's end, its last day). The card page then goes by
+  /// statement period, e.g. Nov 16 – Dec 15 for the 15th. Null: calendar
+  /// months.
+  final int? statementDay;
   const Account({
     required this.id,
     required this.updatedAt,
@@ -603,6 +634,7 @@ class Account extends DataClass implements Insertable<Account> {
     required this.type,
     required this.sortOrder,
     required this.archived,
+    this.statementDay,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -621,6 +653,9 @@ class Account extends DataClass implements Insertable<Account> {
     }
     map['sort_order'] = Variable<int>(sortOrder);
     map['archived'] = Variable<bool>(archived);
+    if (!nullToAbsent || statementDay != null) {
+      map['statement_day'] = Variable<int>(statementDay);
+    }
     return map;
   }
 
@@ -638,6 +673,9 @@ class Account extends DataClass implements Insertable<Account> {
       type: Value(type),
       sortOrder: Value(sortOrder),
       archived: Value(archived),
+      statementDay: statementDay == null && nullToAbsent
+          ? const Value.absent()
+          : Value(statementDay),
     );
   }
 
@@ -657,6 +695,7 @@ class Account extends DataClass implements Insertable<Account> {
       ),
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
       archived: serializer.fromJson<bool>(json['archived']),
+      statementDay: serializer.fromJson<int?>(json['statementDay']),
     );
   }
   @override
@@ -673,6 +712,7 @@ class Account extends DataClass implements Insertable<Account> {
       ),
       'sortOrder': serializer.toJson<int>(sortOrder),
       'archived': serializer.toJson<bool>(archived),
+      'statementDay': serializer.toJson<int?>(statementDay),
     };
   }
 
@@ -685,6 +725,7 @@ class Account extends DataClass implements Insertable<Account> {
     AccountType? type,
     int? sortOrder,
     bool? archived,
+    Value<int?> statementDay = const Value.absent(),
   }) => Account(
     id: id ?? this.id,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -696,6 +737,7 @@ class Account extends DataClass implements Insertable<Account> {
     type: type ?? this.type,
     sortOrder: sortOrder ?? this.sortOrder,
     archived: archived ?? this.archived,
+    statementDay: statementDay.present ? statementDay.value : this.statementDay,
   );
   Account copyWithCompanion(AccountsCompanion data) {
     return Account(
@@ -709,6 +751,9 @@ class Account extends DataClass implements Insertable<Account> {
       type: data.type.present ? data.type.value : this.type,
       sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
       archived: data.archived.present ? data.archived.value : this.archived,
+      statementDay: data.statementDay.present
+          ? data.statementDay.value
+          : this.statementDay,
     );
   }
 
@@ -722,7 +767,8 @@ class Account extends DataClass implements Insertable<Account> {
           ..write('name: $name, ')
           ..write('type: $type, ')
           ..write('sortOrder: $sortOrder, ')
-          ..write('archived: $archived')
+          ..write('archived: $archived, ')
+          ..write('statementDay: $statementDay')
           ..write(')'))
         .toString();
   }
@@ -737,6 +783,7 @@ class Account extends DataClass implements Insertable<Account> {
     type,
     sortOrder,
     archived,
+    statementDay,
   );
   @override
   bool operator ==(Object other) =>
@@ -749,7 +796,8 @@ class Account extends DataClass implements Insertable<Account> {
           other.name == this.name &&
           other.type == this.type &&
           other.sortOrder == this.sortOrder &&
-          other.archived == this.archived);
+          other.archived == this.archived &&
+          other.statementDay == this.statementDay);
 }
 
 class AccountsCompanion extends UpdateCompanion<Account> {
@@ -761,6 +809,7 @@ class AccountsCompanion extends UpdateCompanion<Account> {
   final Value<AccountType> type;
   final Value<int> sortOrder;
   final Value<bool> archived;
+  final Value<int?> statementDay;
   final Value<int> rowid;
   const AccountsCompanion({
     this.id = const Value.absent(),
@@ -771,6 +820,7 @@ class AccountsCompanion extends UpdateCompanion<Account> {
     this.type = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.archived = const Value.absent(),
+    this.statementDay = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   AccountsCompanion.insert({
@@ -782,6 +832,7 @@ class AccountsCompanion extends UpdateCompanion<Account> {
     required AccountType type,
     this.sortOrder = const Value.absent(),
     this.archived = const Value.absent(),
+    this.statementDay = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : name = Value(name),
        type = Value(type);
@@ -794,6 +845,7 @@ class AccountsCompanion extends UpdateCompanion<Account> {
     Expression<String>? type,
     Expression<int>? sortOrder,
     Expression<bool>? archived,
+    Expression<int>? statementDay,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -805,6 +857,7 @@ class AccountsCompanion extends UpdateCompanion<Account> {
       if (type != null) 'type': type,
       if (sortOrder != null) 'sort_order': sortOrder,
       if (archived != null) 'archived': archived,
+      if (statementDay != null) 'statement_day': statementDay,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -818,6 +871,7 @@ class AccountsCompanion extends UpdateCompanion<Account> {
     Value<AccountType>? type,
     Value<int>? sortOrder,
     Value<bool>? archived,
+    Value<int?>? statementDay,
     Value<int>? rowid,
   }) {
     return AccountsCompanion(
@@ -829,6 +883,7 @@ class AccountsCompanion extends UpdateCompanion<Account> {
       type: type ?? this.type,
       sortOrder: sortOrder ?? this.sortOrder,
       archived: archived ?? this.archived,
+      statementDay: statementDay ?? this.statementDay,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -862,6 +917,9 @@ class AccountsCompanion extends UpdateCompanion<Account> {
     if (archived.present) {
       map['archived'] = Variable<bool>(archived.value);
     }
+    if (statementDay.present) {
+      map['statement_day'] = Variable<int>(statementDay.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -879,6 +937,7 @@ class AccountsCompanion extends UpdateCompanion<Account> {
           ..write('type: $type, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('archived: $archived, ')
+          ..write('statementDay: $statementDay, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -5901,6 +5960,7 @@ typedef $$AccountsTableCreateCompanionBuilder = AccountsCompanion Function({
   required AccountType type,
   Value<int> sortOrder,
   Value<bool> archived,
+  Value<int?> statementDay,
   Value<int> rowid,
 });
 typedef $$AccountsTableUpdateCompanionBuilder = AccountsCompanion Function({
@@ -5912,6 +5972,7 @@ typedef $$AccountsTableUpdateCompanionBuilder = AccountsCompanion Function({
   Value<AccountType> type,
   Value<int> sortOrder,
   Value<bool> archived,
+  Value<int?> statementDay,
   Value<int> rowid,
 });
 
@@ -6016,6 +6077,11 @@ class $$AccountsTableFilterComposer
 
   ColumnFilters<bool> get archived => $composableBuilder(
     column: $table.archived,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get statementDay => $composableBuilder(
+    column: $table.statementDay,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6137,6 +6203,11 @@ class $$AccountsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get statementDay => $composableBuilder(
+    column: $table.statementDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$InstitutionsTableOrderingComposer get institutionId {
     final $$InstitutionsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -6190,6 +6261,11 @@ class $$AccountsTableAnnotationComposer
 
   GeneratedColumn<bool> get archived =>
       $composableBuilder(column: $table.archived, builder: (column) => column);
+
+  GeneratedColumn<int> get statementDay => $composableBuilder(
+    column: $table.statementDay,
+    builder: (column) => column,
+  );
 
   $$InstitutionsTableAnnotationComposer get institutionId {
     final $$InstitutionsTableAnnotationComposer composer = $composerBuilder(
@@ -6305,6 +6381,7 @@ class $$AccountsTableTableManager
                 Value<AccountType> type = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<bool> archived = const Value.absent(),
+                Value<int?> statementDay = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AccountsCompanion(
                 id: id,
@@ -6315,6 +6392,7 @@ class $$AccountsTableTableManager
                 type: type,
                 sortOrder: sortOrder,
                 archived: archived,
+                statementDay: statementDay,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -6327,6 +6405,7 @@ class $$AccountsTableTableManager
                 required AccountType type,
                 Value<int> sortOrder = const Value.absent(),
                 Value<bool> archived = const Value.absent(),
+                Value<int?> statementDay = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AccountsCompanion.insert(
                 id: id,
@@ -6337,6 +6416,7 @@ class $$AccountsTableTableManager
                 type: type,
                 sortOrder: sortOrder,
                 archived: archived,
+                statementDay: statementDay,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

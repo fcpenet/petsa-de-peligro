@@ -381,17 +381,67 @@ class _GroupCard extends StatelessWidget {
               spacing: 20,
               runSpacing: 8,
               children: [
-                _Figure(labels.budgeted, group.budgetedCents, title),
-                _Figure(labels.paid, group.paidCents, title),
+                _Figure(
+                  labels.budgeted,
+                  group.budgetedCents,
+                  title,
+                  tooltip: _budgetedFormula(group, card),
+                ),
+                _Figure(
+                  labels.paid,
+                  group.paidCents,
+                  title,
+                  tooltip: card
+                      ? 'Charges whose card bill is paid.'
+                      : 'Paid so far.',
+                ),
                 if (card) ...[
                   // The card bills: charged, not paid yet.
-                  _Figure(labels.left, group.chargedCents, title, strong: true),
+                  _Figure(
+                    labels.left,
+                    group.chargedCents,
+                    title,
+                    strong: true,
+                    tooltip:
+                        'Charged to the cards, the bills not paid yet.\n'
+                        '= ${_p(group.budgetedCents)} on card − '
+                        '${_p(group.paidCents)} settled − '
+                        '${_p(group.notChargedCents)} not charged yet',
+                  ),
                   if (group.notChargedCents > 0)
-                    _Figure('Not charged yet', group.notChargedCents, title),
+                    _Figure(
+                      'Not charged yet',
+                      group.notChargedCents,
+                      title,
+                      tooltip:
+                          'Budgeted on the cards but not charged yet '
+                          '(planned ${_p(group.plannedCents)} + allotted '
+                          '${_p(group.allottedCents)}).',
+                    ),
                 ] else ...[
-                  _Figure(labels.left, group.leftCents, title, strong: true),
+                  _Figure(
+                    labels.left,
+                    group.leftCents,
+                    title,
+                    strong: true,
+                    tooltip: [
+                      'Left to pay ${_p(group.leftCents)}',
+                      '= ${_p(group.budgetedCents)} budgeted − '
+                          '${_p(group.paidCents)} paid',
+                      '= ${_p(group.allottedCents)} allotted'
+                          '${group.chargedCents > 0 ? ' + ${_p(group.chargedCents)} charged' : ''}'
+                          ' + ${_p(group.plannedCents)} to allot',
+                    ].join('\n'),
+                  ),
                   if (group.plannedCents > 0)
-                    _Figure('To allot', group.plannedCents, title),
+                    _Figure(
+                      'To allot',
+                      group.plannedCents,
+                      title,
+                      tooltip:
+                          'Still planned: money not moved into the account '
+                          'yet.',
+                    ),
                 ],
               ],
             ),
@@ -405,17 +455,43 @@ class _GroupCard extends StatelessWidget {
   }
 }
 
+String _p(int cents) => formatPeso(cents);
+
+/// How a group's budgeted figure splits up.
+String _budgetedFormula(SummaryGroup g, bool card) => [
+  '${card ? 'On card' : 'Budgeted'} ${_p(g.budgetedCents)}',
+  card
+      ? '= ${_p(g.paidCents)} settled + ${_p(g.chargedCents)} to settle + '
+            '${_p(g.notChargedCents)} not charged yet'
+      : '= ${_p(g.paidCents)} paid + ${_p(g.allottedCents)} allotted'
+            '${g.chargedCents > 0 ? ' + ${_p(g.chargedCents)} charged' : ''}'
+            ' + ${_p(g.plannedCents)} to allot',
+].join('\n');
+
 class _Figure extends StatelessWidget {
-  const _Figure(this.label, this.cents, this.group, {this.strong = false});
+  const _Figure(
+    this.label,
+    this.cents,
+    this.group, {
+    this.strong = false,
+    required this.tooltip,
+  });
 
   final String label;
   final int cents;
   final String group;
   final bool strong;
 
+  /// How the figure is worked out, with its numbers.
+  final String tooltip;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    return Tooltip(message: tooltip, child: _content(theme));
+  }
+
+  Widget _content(ThemeData theme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

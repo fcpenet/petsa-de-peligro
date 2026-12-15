@@ -10,6 +10,8 @@ import {
   handleCard,
   manilaMonth,
   newestFirst,
+  statementPeriod,
+  currentPeriodEnd,
   parseRange,
 } from '../src/card.js';
 
@@ -309,4 +311,52 @@ test('charges are listed newest first', async () => {
     { name: 'Dec 1', status: 'charged', charged_at: noon('2026-12-01'), ym: '2026-12' },
   ], (c) => c.ym);
   assert.deepEqual(ranged.map((c) => c.name), ['Due 10', 'Dec 1', 'Nov 20']);
+});
+
+test('with a statement day, the page goes by statement period', async () => {
+  const cards = [{ id: JCB, name: 'JCB', statement_day: 15 }];
+  const open = async (q = '') => (await handleCard(
+    get(`/card/${TOKEN}${q}`), env, TOKEN, fakeTurso({ cards, byMonth: statement }).impl, DEC_7)).text();
+
+  // Dec 7 is in the period that closes Dec 15.
+  let page = await open();
+  assert.match(page, /<title>JCB · Nov 16, 2026 – Dec 15, 2026<\/title>/);
+  for (const name of ['Late Nov', 'Electric', 'Manulife']) assert.ok(page.includes(name), name);
+  for (const name of ['Early Nov', 'After cut-off']) assert.ok(!page.includes(name), name);
+  assert.ok(page.includes('href="?p=2026-11"'), 'earlier');
+  assert.ok(!page.includes('href="?p=2027-01"'), 'no later than the current period');
+  assert.match(page, /closes on the 15th/);
+  assert.ok(page.includes('href="?m=2026-12"'), 'calendar month');
+
+  // The period before.
+  page = await open('?p=2026-11');
+  assert.match(page, /<title>JCB · Oct 16, 2026 – Nov 15, 2026<\/title>/);
+  assert.ok(page.includes('Early Nov') && !page.includes('Late Nov'));
+  assert.ok(page.includes('href="?p=2026-12"'), 'later');
+
+  // A future or malformed period shows the current one.
+  for (const q of ['?p=2027-05', '?p=nope']) {
+    assert.match(await open(q), /<title>JCB · Nov 16, 2026 – Dec 15, 2026<\/title>/, q);
+  }
+
+  // A calendar month and picked dates still work, with a way back.
+  page = await open('?m=2026-12');
+  assert.match(page, /<title>JCB · December 2026<\/title>/);
+  assert.match(page, /Statement view/);
+  page = await open('?from=2026-12-01&to=2026-12-31');
+  assert.match(page, /<title>JCB · Dec 1, 2026 – Dec 31, 2026<\/title>/);
+  assert.match(page, /Statement view/);
+});
+
+test('statement period helpers', () => {
+  assert.deepEqual(statementPeriod('2026-12', 15), { from: '2026-11-16', to: '2026-12-15' });
+  assert.deepEqual(statementPeriod('2027-01', 15), { from: '2026-12-16', to: '2027-01-15' });
+  // Past a short month's end: its last day.
+  assert.deepEqual(statementPeriod('2026-03', 30), { from: '2026-03-01', to: '2026-03-30' });
+  assert.deepEqual(statementPeriod('2026-02', 30), { from: '2026-01-31', to: '2026-02-28' });
+  // The 31st: calendar months.
+  assert.deepEqual(statementPeriod('2026-12', 31), { from: '2026-12-01', to: '2026-12-31' });
+  assert.equal(currentPeriodEnd('2026-12-15', 15), '2026-12');
+  assert.equal(currentPeriodEnd('2026-12-16', 15), '2027-01');
+  assert.equal(currentPeriodEnd('2026-12-31', 31), '2026-12');
 });

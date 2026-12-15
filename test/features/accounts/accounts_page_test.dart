@@ -193,6 +193,29 @@ void main() {
       await closeApp(tester, db);
     });
 
+    testWidgets('set when the card’s statement closes', (tester) async {
+      final ids = await openCard(tester, 'RCBC Card');
+      final rcbc = ids.accounts['RCBC Card']!;
+      expect(find.text('Card pages go by calendar month'), findsOneWidget);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('statement-day-null')),
+      );
+      await tester.tap(find.byKey(const ValueKey('statement-day-null')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Closes on the 15th').last);
+      await tester.pumpAndSettle();
+      final card = await (db.select(
+        db.accounts,
+      )..where((a) => a.id.equals(rcbc))).getSingle();
+      expect(card.statementDay, 15);
+      expect(
+        find.textContaining('Card pages open on the current period'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await closeApp(tester, db);
+    });
+
     testWidgets('only credit cards offer a card page', (tester) async {
       await openCard(tester, 'Cash');
       expect(find.byKey(const Key('card-share')), findsNothing);
