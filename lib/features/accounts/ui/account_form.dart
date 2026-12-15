@@ -208,6 +208,11 @@ class _CardShareSectionState extends ConsumerState<CardShareSection> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _open(String url) async {
+    final opened = await ref.read(openUrlProvider)(url);
+    if (!opened) _toast('Couldn’t open the link. Copy it instead.');
+  }
+
   Future<void> _copy(String url) async {
     await Clipboard.setData(ClipboardData(text: url));
     _toast('Link copied');
@@ -363,6 +368,12 @@ class _CardShareSectionState extends ConsumerState<CardShareSection> {
               spacing: 8,
               runSpacing: 4,
               children: [
+                FilledButton.tonalIcon(
+                  key: ValueKey('share-open-$id'),
+                  onPressed: () => _open(url),
+                  icon: const Icon(Icons.open_in_new),
+                  label: const Text('Open'),
+                ),
                 FilledButton.tonalIcon(
                   key: ValueKey('share-copy-$id'),
                   onPressed: () => _copy(url),

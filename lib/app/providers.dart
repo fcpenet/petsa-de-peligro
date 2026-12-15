@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/db/database.dart';
 import '../core/prefs/local_store.dart';
@@ -164,4 +165,11 @@ final tagsProvider = StreamProvider<List<Tag>>(
 /// How many expenses use each tag directly.
 final tagUsageProvider = StreamProvider<Map<String, int>>(
   (ref) => ref.watch(tagRepositoryProvider).watchUsage(),
+);
+
+/// Opens [url]: a new tab on the web, the browser on a phone. Returns
+/// whether it could. Overridden in tests.
+final openUrlProvider = Provider<Future<bool> Function(String url)>(
+  (ref) =>
+      (url) => launchUrl(Uri.parse(url), webOnlyWindowName: '_blank'),
 );

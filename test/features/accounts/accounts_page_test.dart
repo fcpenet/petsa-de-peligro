@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:petsa/app/providers.dart';
 import 'package:petsa/core/db/database.dart';
 import 'package:petsa/features/accounts/data/account_repository.dart';
 import 'package:petsa/features/budget/data/budget_repository.dart';
@@ -74,6 +75,39 @@ void main() {
       await tester.tap(find.byKey(Key(key)));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('a link opens from its button', (tester) async {
+      final ids = await seedNovember(db);
+      final opened = <String>[];
+      var works = true;
+      await pumpApp(
+        tester,
+        db,
+        location: '/accounts',
+        overrides: [
+          openUrlProvider.overrideWithValue((url) async {
+            opened.add(url);
+            return works;
+          }),
+        ],
+      );
+      await tester.tap(find.byKey(ValueKey('account-${ids.accounts['JCB']}')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('share-open-card')), findsNothing);
+      await tapKey(tester, 'share-create-card');
+      final share = (await repo.cardShare(ids.accounts['JCB']!))!;
+
+      await tapKey(tester, 'share-open-card');
+      expect(opened, [endsWith('/card/${share.token}')]);
+
+      works = false;
+      await tapKey(tester, 'share-open-card');
+      expect(
+        find.text('Couldn’t open the link. Copy it instead.'),
+        findsOneWidget,
+      );
+      await closeApp(tester, db);
+    });
 
     testWidgets('create, replace and turn off a link', (tester) async {
       final ids = await openCard(tester, 'JCB');

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +23,7 @@ Future<GoRouter> pumpApp(
   AppDatabase db, {
   Size size = desktop,
   String location = '/budget/2026-11',
+  List<Override> overrides = const [],
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -32,7 +34,7 @@ Future<GoRouter> pumpApp(
   final router = buildRouter(clock: () => DateTime(2026, 11, 15));
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [databaseProvider.overrideWithValue(db)],
+      overrides: [databaseProvider.overrideWithValue(db), ...overrides],
       child: PetsaApp(router: router),
     ),
   );
